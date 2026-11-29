@@ -197,7 +197,7 @@ public class HNFloatingMenu: UIView {
     private func showQuickMenu() {
         guard let topVC = getTopViewController() else { return }
         let menu = HNQuickMenuViewController()
-        menu.modalPresentationStyle = .overFullScreen
+        menu.modalPresentationStyle = .pageSheet
         topVC.present(menu, animated: true, completion: nil)
     }
 
@@ -302,7 +302,7 @@ public class HNFloatingMenu: UIView {
 }
 
 @objc(HNQuickMenuViewController)
-public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDelegate {
+public class HNQuickMenuViewController: UIViewController {
     private let containerView = UIView()
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
@@ -313,7 +313,7 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
     }
 
     private func setupUI() {
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.5)
+        view.backgroundColor = .clear
 
         containerView.backgroundColor = UIColor.secondarySystemBackground
         containerView.layer.cornerRadius = 24
@@ -342,8 +342,8 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         NSLayoutConstraint.activate([
             containerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             containerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            containerView.topAnchor.constraint(equalTo: view.topAnchor),
             containerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            containerView.heightAnchor.constraint(equalToConstant: 520),
 
             titleLabel.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 16),
             titleLabel.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
@@ -361,10 +361,6 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         ])
 
         populateButtons()
-
-        let tap = UITapGestureRecognizer(target: self, action: #selector(dismissModal))
-        tap.delegate = self
-        view.addGestureRecognizer(tap)
     }
 
     private func addButton(title: String, isDestructive: Bool = false, action: @escaping () -> Void) {
@@ -387,14 +383,8 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
 
     @objc private func buttonTapped(_ sender: UIButton) {
         if let wrapper = objc_getAssociatedObject(sender, "btnAction") as? ActionWrapper {
-            dismiss(animated: true) {
-                wrapper.action()
-            }
+            wrapper.action()
         }
-    }
-
-    @objc private func dismissModal() {
-        dismiss(animated: true)
     }
 
     private func populateButtons() {
@@ -465,8 +455,10 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         }
 
         if let googleMapsURL = HNLocationHook.googleMapsURL {
-            addButton(title: "🗺️ Google Maps") {
-                UIApplication.shared.open(googleMapsURL, options: [:], completionHandler: nil)
+            addButton(title: "🗺️ Google Maps") { [weak self] in
+                self?.dismiss(animated: true) {
+                    UIApplication.shared.open(googleMapsURL, options: [:], completionHandler: nil)
+                }
             }
         }
 
@@ -487,8 +479,8 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
             HNZaloJSONTransfer.shared.showOptions(from: top)
         }
 
-        addButton(title: "❌ Cancel", isDestructive: true) {
-            // Dismiss
+        addButton(title: "❌ Cancel", isDestructive: true) { [weak self] in
+            self?.dismiss(animated: true)
         }
     }
 
@@ -502,14 +494,10 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         dismiss(animated: false) {
             if let top = HNFloatingMenu.shared.getTopWindowController() {
                 let menu = HNQuickMenuViewController()
-                menu.modalPresentationStyle = .overFullScreen
+                menu.modalPresentationStyle = .pageSheet
                 top.present(menu, animated: false)
             }
         }
-    }
-
-    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        return touch.view === view
     }
 }
 
