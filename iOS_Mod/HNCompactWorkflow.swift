@@ -72,6 +72,15 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
     /// Current J&T waybill number used to auto-load detail
     @objc public var currentWaybillNo: String = ""
 
+    public var currentSenderName: String = ""
+    public var currentGoodsName: String = ""
+    public var currentSku: String = ""
+    public var currentSellerSku: String = ""
+    public var currentQuantity: String = ""
+    public var currentWeight: String = ""
+    public var currentOrderId: String = ""
+    public var currentOrderDate: String = ""
+
     /// Token đăng nhập thật của app (bắt từ chính request của app tới J&T, xem HNURLProtocol).
     /// Chưa bắt được thì dùng token cũ làm dự phòng.
     private static let fallbackAuthToken = "bb595975a7684522b99a753c8bc08e6e"
@@ -111,6 +120,14 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
         currentReceiverName = ""
         currentAddress = ""
         currentWaybillNo = ""
+        currentSenderName = ""
+        currentGoodsName = ""
+        currentSku = ""
+        currentSellerSku = ""
+        currentQuantity = ""
+        currentWeight = ""
+        currentOrderId = ""
+        currentOrderDate = ""
         currentBarCodeListStr = ""
         autoOcrPending = false
     }

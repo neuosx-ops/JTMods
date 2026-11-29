@@ -84,36 +84,73 @@ public class HNLocationHook: NSObject, CLLocationManagerDelegate {
             .replacingOccurrences(of: "\u{02DA}", with: "°")   // ˚
             .replacingOccurrences(of: "\u{00A0}", with: " ")   // khoảng trắng không ngắt
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = "^([0-9]{1,3})°\\s*([0-5]?[0-9])'\\s*([0-5]?[0-9](?:\\.[0-9]+)?)\"\\s*([NSEW])\\s+([0-9]{1,3})°\\s*([0-5]?[0-9])'\\s*([0-5]?[0-9](?:\\.[0-9]+)?)\"\\s*([NSEW])$"
+        let dmsPattern = "^([0-9]{1,3})°\\s*([0-5]?[0-9])'\\s*([0-5]?[0-9](?:\\.[0-9]+)?)\"\\s*([NS])\\s+([0-9]{1,3})°\\s*([0-5]?[0-9])'\\s*([0-5]?[0-9](?:\\.[0-9]+)?)\"\\s*([EW])$"
+        if let expression = try? NSRegularExpression(pattern: dmsPattern, options: .caseInsensitive),
+           let match = expression.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)) {
+            let ranges = (1...8).compactMap { Range(match.range(at: $0), in: text) }
+            if ranges.count == 8,
+               let latitude = parseDMSCoordinateValue(
+                   text,
+                   degreeRange: ranges[0],
+                   minuteRange: ranges[1],
+                   secondRange: ranges[2],
+                   directionRange: ranges[3]
+               ),
+               let longitude = parseDMSCoordinateValue(
+                   text,
+                   degreeRange: ranges[4],
+                   minuteRange: ranges[5],
+                   secondRange: ranges[6],
+                   directionRange: ranges[7]
+               ),
+               latitude >= -90, latitude <= 90,
+               longitude >= -180, longitude <= 180 {
+                return (latitude, longitude)
+            }
+        }
+
+        return parseDecimalCoordinates(text)
+    }
+
+    private static func parseDecimalCoordinates(_ text: String) -> (latitude: Double, longitude: Double)? {
+        let pattern = #"^\s*([NS])?\s*([+-]?\d+(?:\.\d+)?)\s*°?\s*([NS])?\s*(?:[,;]|\s+)\s*([EW])?\s*([+-]?\d+(?:\.\d+)?)\s*°?\s*([EW])?\s*$"#
         guard let expression = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
               let match = expression.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)) else {
             return nil
         }
 
-        let ranges = [1, 2, 3, 4, 5, 6, 7, 8].compactMap { index -> Range<String.Index>? in
-            Range(match.range(at: index), in: text)
+        func capture(_ index: Int) -> String {
+            let nsRange = match.range(at: index)
+            guard nsRange.location != NSNotFound,
+                  let range = Range(nsRange, in: text) else { return "" }
+            return String(text[range]).uppercased()
         }
-        guard ranges.count == 8,
-              let latitude = parseDMSCoordinateValue(
-                  text,
-                  degreeRange: ranges[0],
-                  minuteRange: ranges[1],
-                  secondRange: ranges[2],
-                  directionRange: ranges[3]
-              ),
-              let longitude = parseDMSCoordinateValue(
-                  text,
-                  degreeRange: ranges[4],
-                  minuteRange: ranges[5],
-                  secondRange: ranges[6],
-                  directionRange: ranges[7]
-              ),
-              latitude >= -90, latitude <= 90,
-              longitude >= -180, longitude <= 180 else {
+
+        let latitudeDirections = [capture(1), capture(3)].filter { !$0.isEmpty }
+        let longitudeDirections = [capture(4), capture(6)].filter { !$0.isEmpty }
+        guard latitudeDirections.count <= 1,
+              longitudeDirections.count <= 1,
+              let latitudeValue = Double(capture(2)),
+              let longitudeValue = Double(capture(5)) else {
+            return nil
+        }
+
+        let latitude = signedCoordinate(latitudeValue, direction: latitudeDirections.first ?? "")
+        let longitude = signedCoordinate(longitudeValue, direction: longitudeDirections.first ?? "")
+        guard latitude.isFinite, latitude >= -90, latitude <= 90,
+              longitude.isFinite, longitude >= -180, longitude <= 180 else {
             return nil
         }
 
         return (latitude, longitude)
+    }
+
+    private static func signedCoordinate(_ value: Double, direction: String) -> Double {
+        switch direction {
+        case "S", "W": return -abs(value)
+        case "N", "E": return abs(value)
+        default: return value
+        }
     }
 
     private static func parseDMSCoordinateValue(

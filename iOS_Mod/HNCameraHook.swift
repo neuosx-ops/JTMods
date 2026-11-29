@@ -3,12 +3,188 @@ import AVFoundation
 
 @objc public class HNCameraHook: NSObject {
     static var proxyKey: UInt8 = 0
+    private static var stampButtonKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
     @objc public static func setup() {
         HNLog.write("HNCameraHook: Setting up...")
         swizzleAVCapturePhotoOutput()
+    }
+
+    static func installStampButton(in viewController: UIViewController) {
+        guard Thread.isMainThread,
+              String(describing: type(of: viewController)).contains("SignCapture"),
+              viewController.isViewLoaded else { return }
+        let rootView = viewController.view!
+        guard objc_getAssociatedObject(rootView, &stampButtonKey) == nil else { return }
+
+        let button = UIButton(type: .system)
+        button.setTitle("Ghi ảnh", for: .normal)
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.94)
+        button.layer.cornerRadius = 9
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.25
+        button.layer.shadowRadius = 4
+        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        button.addTarget(self, action: #selector(handleStampButton(_:)), for: .touchUpInside)
+        rootView.addSubview(button)
+        objc_setAssociatedObject(rootView, &stampButtonKey, button, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+
+        if let saveButton = findSaveButton(in: rootView) {
+            let saveFrame = saveButton.convert(saveButton.bounds, to: rootView)
+            let width: CGFloat = 88
+            let x = saveFrame.minX - width - 8
+            if x >= 8 {
+                button.frame = CGRect(x: x, y: saveFrame.midY - 22, width: width, height: 44)
+                return
+            }
+        }
+
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.trailingAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            button.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.bottomAnchor, constant: -220),
+            button.widthAnchor.constraint(equalToConstant: 88),
+            button.heightAnchor.constraint(equalToConstant: 44)
+        ])
+    }
+
+    private static func findSaveButton(in view: UIView) -> UIButton? {
+        func search(_ current: UIView) -> UIButton? {
+            if let button = current as? UIButton {
+                guard !button.isHidden, button.alpha > 0.01,
+                      button.bounds.width > 0, button.bounds.height > 0 else {
+                    return nil
+                }
+                let titles = [button.currentTitle, button.titleLabel?.text]
+                    .compactMap { $0?.lowercased() }
+                let hasSaveTitle = titles.contains { $0.contains("save") || $0.contains("lưu") }
+                let hasSaveAction = button.allTargets.contains { target in
+                    let actions = button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? []
+                    return actions.contains { $0.localizedCaseInsensitiveContains("save") }
+                }
+                if hasSaveTitle || hasSaveAction {
+                    return button
+                }
+            }
+            for subview in current.subviews {
+                if let button = search(subview) { return button }
+            }
+            return nil
+        }
+        return search(view)
+    }
+
+    @objc private static func handleStampButton(_ sender: UIButton) {
+        guard let presenter = UIApplication.shared.topViewController() else { return }
+        let prompt = UIAlertController(
+            title: "Tạo ảnh POD",
+            message: "Nhập số nhà để ghi lên ảnh.",
+            preferredStyle: .alert
+        )
+        prompt.addTextField { field in
+            field.placeholder = "Số nhà"
+            field.keyboardType = .numbersAndPunctuation
+        }
+        prompt.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        prompt.addAction(UIAlertAction(title: "Tạo ảnh", style: .default) { _ in
+            let houseNumber = prompt.textFields?.first?.text?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            createAndSaveStampedImage(houseNumber: houseNumber, from: presenter)
+        })
+        presenter.present(prompt, animated: true)
+    }
+
+    private static func createAndSaveStampedImage(houseNumber: String, from presenter: UIViewController) {
+        let order = HNCompactWorkflow.shared
+        guard !order.currentWaybillNo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showStampAlert(title: "Thiếu thông tin", message: "Không lấy được mã vận đơn đang mở.", from: presenter)
+            return
+        }
+        guard let imageURL = Bundle.main.url(forResource: "pod", withExtension: "png") else {
+            showStampAlert(title: "Không tạo được ảnh", message: "Không tìm thấy pod.png trong app.", from: presenter)
+            return
+        }
+        let imageData: Data
+        do {
+            imageData = try Data(contentsOf: imageURL)
+        } catch {
+            showStampAlert(title: "Không đọc được ảnh", message: error.localizedDescription, from: presenter)
+            return
+        }
+        guard let image = UIImage(data: imageData) else {
+            showStampAlert(title: "Ảnh không hợp lệ", message: "Không thể mở pod.png trong app.", from: presenter)
+            return
+        }
+
+        let rendererFormat = UIGraphicsImageRendererFormat()
+        rendererFormat.scale = image.scale
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: rendererFormat)
+        let stampedImage = renderer.image { context in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+
+            func drawText(
+                _ text: String,
+                in rect: CGRect,
+                fontSize: CGFloat,
+                background: Bool = false,
+                alignment: NSTextAlignment = .left
+            ) {
+                if background {
+                    context.cgContext.setFillColor(UIColor.white.withAlphaComponent(0.94).cgColor)
+                    context.cgContext.fill(rect)
+                }
+                let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return }
+
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = alignment
+                paragraph.lineBreakMode = .byTruncatingTail
+                var size = fontSize
+                var attributes: [NSAttributedString.Key: Any] = [:]
+                repeat {
+                    attributes = [
+                        .font: UIFont.systemFont(ofSize: size, weight: .medium),
+                        .foregroundColor: UIColor.black,
+                        .paragraphStyle: paragraph
+                    ]
+                    let measured = (value as NSString).boundingRect(
+                        with: CGSize(width: rect.width, height: rect.height),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                        attributes: attributes,
+                        context: nil
+                    )
+                    if measured.width <= rect.width && measured.height <= rect.height { break }
+                    size -= 0.5
+                } while size >= 6
+                (value as NSString).draw(in: rect.insetBy(dx: 2, dy: 1), withAttributes: attributes)
+            }
+
+            drawText(houseNumber, in: CGRect(x: 337, y: 207, width: 42, height: 22), fontSize: 12, alignment: .center)
+            drawText(order.currentSenderName, in: CGRect(x: 402, y: 741, width: 112, height: 20), fontSize: 10, background: true)
+            drawText(order.currentReceiverName, in: CGRect(x: 402, y: 771, width: 112, height: 20), fontSize: 10, background: true)
+            drawText(order.currentAddress, in: CGRect(x: 316, y: 842, width: 188, height: 57), fontSize: 9, background: true)
+            drawText(order.currentWeight, in: CGRect(x: 584, y: 932, width: 60, height: 18), fontSize: 9, background: true, alignment: .center)
+            drawText(order.currentOrderId.isEmpty ? order.currentWaybillNo : order.currentOrderId,
+                    in: CGRect(x: 526, y: 957, width: 112, height: 18), fontSize: 9, background: true)
+            drawText(order.currentOrderDate, in: CGRect(x: 545, y: 980, width: 93, height: 18), fontSize: 9, background: true)
+            drawText(order.currentGoodsName, in: CGRect(x: 298, y: 1050, width: 151, height: 48), fontSize: 8)
+            drawText(order.currentSku, in: CGRect(x: 450, y: 1050, width: 67, height: 48), fontSize: 8)
+            drawText(order.currentSellerSku, in: CGRect(x: 518, y: 1050, width: 103, height: 48), fontSize: 8)
+            drawText(order.currentQuantity, in: CGRect(x: 622, y: 1050, width: 42, height: 48), fontSize: 8, alignment: .center)
+        }
+
+        UIImageWriteToSavedPhotosAlbum(stampedImage, HNPhotoStampSaver.shared,
+                                       #selector(HNPhotoStampSaver.image(_:didFinishSavingWithError:contextInfo:)), nil)
+    }
+
+    fileprivate static func showStampAlert(title: String, message: String, from presenter: UIViewController) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Đóng", style: .default))
+        presenter.present(alert, animated: true)
     }
 
     private static func swizzleAVCapturePhotoOutput() {
@@ -27,6 +203,26 @@ import AVFoundation
             return
         }
         method_exchangeImplementations(originalMethod, swizzledMethod)
+    }
+}
+
+private final class HNPhotoStampSaver: NSObject {
+    static let shared = HNPhotoStampSaver()
+
+    @objc func image(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
+        DispatchQueue.main.async {
+            guard let presenter = UIApplication.shared.topViewController() else { return }
+            let title: String
+            let message: String
+            if let error = error {
+                title = "Không lưu được ảnh"
+                message = error.localizedDescription
+            } else {
+                title = "Đã lưu ảnh"
+                message = "Ảnh đã ghi thông tin được lưu vào Photos."
+            }
+            HNCameraHook.showStampAlert(title: title, message: message, from: presenter)
+        }
     }
 }
 

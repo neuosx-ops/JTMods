@@ -190,10 +190,6 @@ public class HNFloatingMenu: UIView {
         showQuickMenu()
     }
 
-    private func locationMenuTitle() -> String {
-        return "Lưu Vị Trí 🎯"
-    }
-
     private func showQuickMenu() {
         guard let topVC = getTopViewController() else { return }
         let menu = HNQuickMenuViewController()
@@ -204,12 +200,12 @@ public class HNFloatingMenu: UIView {
     @objc public func showManualCoordinateInputFrom(_ topVC: UIViewController) {
         let alert = UIAlertController(
             title: "Manual Coordinates",
-            message: "Paste coordinates: 11°44'05.4\"N 108°21'41.0\"E",
+            message: "DMS: 11°44'05.4\"N 108°21'41.0\"E\nDecimal: 11.734833, 108.361389",
             preferredStyle: .alert
         )
 
         alert.addTextField { field in
-            field.placeholder = "11°44'05.4\"N 108°21'41.0\"E"
+            field.placeholder = "11.734833, 108.361389"
             field.keyboardType = .default
             field.smartQuotesType = .no
             field.smartDashesType = .no
@@ -224,7 +220,7 @@ public class HNFloatingMenu: UIView {
                   let coordinates = HNLocationHook.parseDMSCoordinates(coordinateText) else {
                 let errorAlert = UIAlertController(
                     title: "Invalid Coordinates",
-                    message: "Please use format: 11°44'05.4\"N 108°21'41.0\"E",
+                    message: "Use DMS (11°44'05.4\"N 108°21'41.0\"E) or decimal (11.734833, 108.361389).",
                     preferredStyle: .alert
                 )
                 errorAlert.addAction(UIAlertAction(title: "OK", style: .default))
@@ -363,7 +359,7 @@ public class HNQuickMenuViewController: UIViewController {
         populateButtons()
     }
 
-    private func addButton(title: String, isDestructive: Bool = false, action: @escaping () -> Void) {
+    private func makeButton(title: String, isDestructive: Bool = false, action: @escaping () -> Void) -> UIButton {
         let btn = UIButton(type: .system)
         btn.setTitle(title, for: .normal)
         btn.titleLabel?.font = UIFont(name: "HarmonyOS_Sans_Medium", size: 16) ?? UIFont.systemFont(ofSize: 16, weight: .medium)
@@ -377,8 +373,31 @@ public class HNQuickMenuViewController: UIViewController {
         objc_setAssociatedObject(btn, "btnAction", actionWrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         btn.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
 
+        return btn
+    }
+
+    private func addButton(title: String, isDestructive: Bool = false, action: @escaping () -> Void) {
+        let btn = makeButton(title: title, isDestructive: isDestructive, action: action)
         stackView.addArrangedSubview(btn)
         btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    }
+
+    private func addButtonRow(
+        firstTitle: String,
+        firstAction: @escaping () -> Void,
+        secondTitle: String,
+        secondAction: @escaping () -> Void
+    ) {
+        let row = UIStackView(arrangedSubviews: [
+            makeButton(title: firstTitle, action: firstAction),
+            makeButton(title: secondTitle, action: secondAction)
+        ])
+        row.axis = .horizontal
+        row.alignment = .fill
+        row.distribution = .fillEqually
+        row.spacing = 8
+        stackView.addArrangedSubview(row)
+        row.heightAnchor.constraint(equalToConstant: 44).isActive = true
     }
 
     @objc private func buttonTapped(_ sender: UIButton) {
@@ -398,23 +417,26 @@ public class HNQuickMenuViewController: UIViewController {
         stackView.addArrangedSubview(opacityControl)
         opacityControl.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        addButton(title: "⏰ Check-In") { [weak self] in
-            guard let top = self else { return }
-            HNAttendanceHook.performAutomaticClock(clockType: 1) { success, msg in
-                let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
-                alertResult.addAction(UIAlertAction(title: "OK", style: .default))
-                top.present(alertResult, animated: true)
+        addButtonRow(
+            firstTitle: "⏰ Check-In",
+            firstAction: { [weak self] in
+                guard let top = self else { return }
+                HNAttendanceHook.performAutomaticClock(clockType: 1) { success, msg in
+                    let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
+                    alertResult.addAction(UIAlertAction(title: "OK", style: .default))
+                    top.present(alertResult, animated: true)
+                }
+            },
+            secondTitle: "⏰ Check-Out",
+            secondAction: { [weak self] in
+                guard let top = self else { return }
+                HNAttendanceHook.performAutomaticClock(clockType: 2) { success, msg in
+                    let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
+                    alertResult.addAction(UIAlertAction(title: "OK", style: .default))
+                    top.present(alertResult, animated: true)
+                }
             }
-        }
-
-        addButton(title: "⏰ Check-Out") { [weak self] in
-            guard let top = self else { return }
-            HNAttendanceHook.performAutomaticClock(clockType: 2) { success, msg in
-                let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
-                alertResult.addAction(UIAlertAction(title: "OK", style: .default))
-                top.present(alertResult, animated: true)
-            }
-        }
+        )
 
         addButton(title: "👤 Face Photo") {
             if let top = HNFloatingMenu.shared.getTopWindowController() {
@@ -441,12 +463,6 @@ public class HNQuickMenuViewController: UIViewController {
         addButton(title: "🕒 Call Log") { [weak self] in
             guard let top = self else { return }
             HNFakeCallHistoryViewController.presentInputDialog(from: top)
-        }
-
-        let savedLocTitle = HNLocationHook.savedLatitude != 0 ? "🎯 Save Location (Saved)" : "🎯 Save Location"
-        addButton(title: savedLocTitle) { [weak self] in
-            guard let top = self else { return }
-            HNLocationHook.shared.captureAndSaveCurrentLocation(from: top)
         }
 
         addButton(title: "📍 Manual Coordinates") { [weak self] in

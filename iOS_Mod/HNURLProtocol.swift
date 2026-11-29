@@ -331,10 +331,30 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
                 if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let dataMap = json["data"] as? [String: Any] {
 
+                    func detailText(_ keys: String...) -> String {
+                        for key in keys {
+                            if let value = dataMap[key] as? String {
+                                return value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            if let value = dataMap[key] as? NSNumber {
+                                return value.stringValue
+                            }
+                        }
+                        return ""
+                    }
+
                     let waybillNo = (dataMap["waybillNo"] as? String)
                         ?? (dataMap["waybillId"] as? String)
                         ?? ""
                     let receiverName = (dataMap["receiverName"] as? String) ?? ""
+                    let senderName = detailText("senderName", "sendName")
+                    let goodsName = detailText("goodsName")
+                    let sku = detailText("customerNetworkName")
+                    let sellerSku = detailText("waybillSourceName")
+                    let quantity = detailText("goodsNumber", "quantity")
+                    let weight = detailText("weight", "actualWeight")
+                    let orderId = detailText("orderId")
+                    let orderDate = detailText("outTime", "createTime", "orderTime", "createDate")
                     let phone = (dataMap["receiverMobilePhone"] as? String)
                         ?? (dataMap["receiverTelphone"] as? String)
                         ?? (dataMap["senderMobilePhone"] as? String)
@@ -358,9 +378,15 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
                     DispatchQueue.main.async {
                         HNCompactWorkflow.shared.currentWaybillNo = waybillNo
                         HNCompactWorkflow.shared.currentReceiverName = receiverName
-                        if !address.isEmpty {
-                            HNCompactWorkflow.shared.currentAddress = address
-                        }
+                        HNCompactWorkflow.shared.currentSenderName = senderName
+                        HNCompactWorkflow.shared.currentGoodsName = goodsName
+                        HNCompactWorkflow.shared.currentSku = sku
+                        HNCompactWorkflow.shared.currentSellerSku = sellerSku
+                        HNCompactWorkflow.shared.currentQuantity = quantity
+                        HNCompactWorkflow.shared.currentWeight = weight
+                        HNCompactWorkflow.shared.currentOrderId = orderId
+                        HNCompactWorkflow.shared.currentOrderDate = orderDate
+                        HNCompactWorkflow.shared.currentAddress = address
                         if !phone.isEmpty && !phone.contains("*") {
                             HNCompactWorkflow.shared.currentPhoneNumber = phone
                         }
@@ -375,7 +401,7 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
                                 encPhone: "",
                                 codAmount: String(format: "%.0f", codMoney),
                                 taxAfterFee: taxAfterFee,
-                                goodsName: (dataMap["goodsName"] as? String) ?? "",
+                                goodsName: goodsName,
                                 address: address,
                                 isSigned: isSignVal
                             )

@@ -53,7 +53,18 @@ private extension UIViewController {
             }
         }
 
-        self.hn_presentHookPresent(viewControllerToPresent, animated: flag, completion: completion)
+        let isSignCapture = String(describing: type(of: viewControllerToPresent)).contains("SignCapture")
+        if isSignCapture {
+            self.hn_presentHookPresent(viewControllerToPresent, animated: flag) {
+                completion?()
+                HNCameraHook.installStampButton(in: viewControllerToPresent)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    HNCameraHook.installStampButton(in: viewControllerToPresent)
+                }
+            }
+        } else {
+            self.hn_presentHookPresent(viewControllerToPresent, animated: flag, completion: completion)
+        }
     }
 
     func inspectAndInterceptDialogs(in viewController: UIViewController) {
