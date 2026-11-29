@@ -154,16 +154,20 @@ enum HNWatermarkOverlayManager {
 
     static func install() {
         DispatchQueue.main.async {
-            apply()
             guard observers.isEmpty else { return }
 
             let center = NotificationCenter.default
             for name in [UIWindow.didBecomeVisibleNotification, UIApplication.didBecomeActiveNotification] {
                 observers.append(
                     center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                        apply()
+                        guard !isEnabled else { return }
+                        DispatchQueue.main.async { apply() }
                     }
                 )
+            }
+
+            if !isEnabled {
+                apply()
             }
         }
     }
