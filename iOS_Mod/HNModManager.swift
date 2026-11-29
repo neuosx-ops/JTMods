@@ -23,7 +23,6 @@ public final class HNModManager: NSObject {
             HNMoneyHook.install()
             HNSMSOpenHook.install()
             HNThemeManager.install()
-            HNWatermarkOverlayManager.install()
             HNJTSheetHook.installJTSheetHook()
             HNDeliveryDetailHook.install()
             HNCameraHook.setup()
@@ -136,76 +135,6 @@ enum HNThemeManager {
         for window in windows where window.overrideUserInterfaceStyle != style {
             window.overrideUserInterfaceStyle = style
         }
-    }
-}
-
-enum HNWatermarkOverlayManager {
-    private static let enabledKey = "hnmod_watermark_overlay_enabled"
-    private static var observers: [NSObjectProtocol] = []
-
-    static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
-    }
-
-    static func setEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: enabledKey)
-        apply()
-    }
-
-    static func install() {
-        DispatchQueue.main.async {
-            guard observers.isEmpty else { return }
-
-            let center = NotificationCenter.default
-            for name in [UIWindow.didBecomeVisibleNotification, UIApplication.didBecomeActiveNotification] {
-                observers.append(
-                    center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                        guard !isEnabled else { return }
-                        DispatchQueue.main.async { apply() }
-                    }
-                )
-            }
-
-            if !isEnabled {
-                apply()
-            }
-        }
-    }
-
-    private static func apply() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { apply() }
-            return
-        }
-
-        let sceneWindows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-        let windows = sceneWindows.isEmpty ? UIApplication.shared.windows : sceneWindows
-        let visible = isEnabled
-
-        for window in windows {
-            if String(describing: type(of: window)).contains("JTWatermarkWindow"),
-               window.isHidden == visible {
-                window.isHidden = !visible
-            }
-            if let watermarkView = findWatermarkView(in: window),
-               watermarkView.isHidden == visible {
-                watermarkView.isHidden = !visible
-            }
-        }
-    }
-
-    private static func findWatermarkView(in view: UIView) -> UIView? {
-        if String(describing: type(of: view)).contains("JTWatermarkOverlayView") {
-            return view
-        }
-        for subview in view.subviews {
-            if let watermarkView = findWatermarkView(in: subview) {
-                return watermarkView
-            }
-        }
-        return nil
     }
 }
 

@@ -456,48 +456,12 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
     }
 
-    private func addToggle(title: String, isOn: Bool, action: @escaping (Bool) -> Void) {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = 12
-        row.isLayoutMarginsRelativeArrangement = true
-        row.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-        row.backgroundColor = .systemBackground
-        row.layer.cornerRadius = 12
-
-        let label = UILabel()
-        label.text = title
-        label.font = UIFont(name: "HarmonyOS_Sans_Medium", size: 16) ?? UIFont.systemFont(ofSize: 16, weight: .medium)
-        label.textColor = .label
-
-        let toggle = UISwitch()
-        toggle.isOn = isOn
-        toggle.addTarget(self, action: #selector(toggleChanged(_:)), for: .valueChanged)
-        objc_setAssociatedObject(
-            toggle,
-            "toggleAction",
-            ToggleActionWrapper(action: action),
-            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-        )
-
-        row.addArrangedSubview(label)
-        row.addArrangedSubview(toggle)
-        stackView.addArrangedSubview(row)
-        row.heightAnchor.constraint(equalToConstant: 44).isActive = true
-    }
-
     @objc private func buttonTapped(_ sender: UIButton) {
         if let wrapper = objc_getAssociatedObject(sender, "btnAction") as? ActionWrapper {
             dismiss(animated: true) {
                 wrapper.action()
             }
         }
-    }
-
-    @objc private func toggleChanged(_ sender: UISwitch) {
-        let wrapper = objc_getAssociatedObject(sender, "toggleAction") as? ToggleActionWrapper
-        wrapper?.action(sender.isOn)
     }
 
     @objc private func dismissModal() {
@@ -586,10 +550,6 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
             }
         }
 
-        addToggle(title: "Watermark Overlay", isOn: HNWatermarkOverlayManager.isEnabled) {
-            HNWatermarkOverlayManager.setEnabled($0)
-        }
-
         addButton(title: "🌫️ Blur Icon") { [weak self] in
             guard let top = self else { return }
             HNFloatingMenu.shared.showIconBlurMenuFrom(top)
@@ -623,15 +583,6 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
 private final class ActionWrapper: NSObject {
     let action: () -> Void
     init(action: @escaping () -> Void) {
-        self.action = action
-        super.init()
-    }
-}
-
-private final class ToggleActionWrapper: NSObject {
-    let action: (Bool) -> Void
-
-    init(action: @escaping (Bool) -> Void) {
         self.action = action
         super.init()
     }
