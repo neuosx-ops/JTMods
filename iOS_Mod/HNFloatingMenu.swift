@@ -10,7 +10,7 @@ private func hnmod_bootstrap_anchor()
 
 @objc(HNFloatingMenu)
 public class HNFloatingMenu: UIView {
-    private static let iconBlurKey = "hnmod_floating_icon_blur"
+    private static let iconOpacityKey = "hnmod_floating_icon_opacity"
 
     @objc public static let shared: HNFloatingMenu = {
         // UIView phải được tạo trên main thread
@@ -33,8 +33,6 @@ public class HNFloatingMenu: UIView {
     }
 
     private var floatingButton: UIButton!
-    private let iconBlurView = UIVisualEffectView(effect: nil)
-    private var iconBlurAnimator: UIViewPropertyAnimator?
 
     /// Đã đặt vị trí mặc định lần đầu chưa (tránh reset vị trí user đã kéo)
     private var hasPlacedInitially = false
@@ -90,6 +88,8 @@ public class HNFloatingMenu: UIView {
         self.layer.shadowOffset = CGSize(width: 0, height: 2)
         self.layer.shadowRadius = 4
         self.backgroundColor = .systemRed
+        let savedOpacity = UserDefaults.standard.object(forKey: Self.iconOpacityKey) as? Double ?? 1
+        alpha = CGFloat(min(max(savedOpacity, 0.02), 1))
 
         floatingButton = UIButton(type: .custom)
         floatingButton.frame = self.bounds
@@ -100,37 +100,18 @@ public class HNFloatingMenu: UIView {
 
         self.addSubview(floatingButton)
 
-        iconBlurView.frame = bounds
-        iconBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        iconBlurView.layer.cornerRadius = 22
-        iconBlurView.clipsToBounds = true
-        iconBlurView.isUserInteractionEnabled = false
-        addSubview(iconBlurView)
-        setIconBlurIntensity(
-            CGFloat(UserDefaults.standard.double(forKey: Self.iconBlurKey))
-        )
-
         let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         self.addGestureRecognizer(panGesture)
     }
 
-    private func setIconBlurIntensity(_ intensity: CGFloat) {
-        let intensity = min(max(intensity, 0), 1)
-        iconBlurAnimator?.stopAnimation(true)
-        iconBlurAnimator = nil
-        iconBlurView.effect = nil
+    var savedIconOpacity: Double {
+        UserDefaults.standard.object(forKey: Self.iconOpacityKey) as? Double ?? 1
+    }
 
-        guard intensity > 0 else {
-            return
-        }
-
-        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
-            self?.iconBlurView.effect = UIBlurEffect(style: .systemMaterial)
-        }
-        animator.startAnimation()
-        animator.pauseAnimation()
-        animator.fractionComplete = intensity
-        iconBlurAnimator = animator
+    func setIconOpacity(_ opacity: Double) {
+        let value = min(max(opacity, 0.02), 1)
+        alpha = CGFloat(value)
+        UserDefaults.standard.set(value, forKey: Self.iconOpacityKey)
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -265,58 +246,6 @@ public class HNFloatingMenu: UIView {
 
         alert.addAction(cancelAction)
         alert.addAction(saveAction)
-        topVC.present(alert, animated: true)
-    }
-
-    @objc public func showThemeMenuFrom(_ topVC: UIViewController, completion: (() -> Void)? = nil) {
-        let alert = UIAlertController(title: "Theme Mode", message: nil, preferredStyle: .actionSheet)
-        applyHarmonyOSFont(to: alert)
-
-        let currentMode = HNThemeManager.mode
-        for mode in HNThemeMode.allCases {
-            let title = mode.title + (currentMode == mode ? " ✓" : "")
-            alert.addAction(menuAction(title: title, style: .default) { _ in
-                if HNThemeManager.mode != mode {
-                    HNThemeManager.mode = mode
-                }
-                completion?()
-            })
-        }
-        alert.addAction(menuAction(title: "Cancel", style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = self
-            popover.sourceRect = self.bounds
-        }
-        topVC.present(alert, animated: true)
-    }
-
-    @objc public func showIconBlurMenuFrom(_ topVC: UIViewController) {
-        let alert = UIAlertController(title: "Icon Blur", message: nil, preferredStyle: .actionSheet)
-        applyHarmonyOSFont(to: alert)
-
-        let options: [(title: String, intensity: Double)] = [
-            ("Off", 0),
-            ("Light", 0.25),
-            ("Medium", 0.5),
-            ("Strong", 0.75),
-            ("Maximum", 1)
-        ]
-        let savedIntensity = UserDefaults.standard.double(forKey: Self.iconBlurKey)
-        for option in options {
-            let title = option.title + (savedIntensity == option.intensity ? " ✓" : "")
-            alert.addAction(menuAction(title: title, style: .default) { [weak self] _ in
-                guard let self = self else { return }
-                self.setIconBlurIntensity(CGFloat(option.intensity))
-                UserDefaults.standard.set(option.intensity, forKey: Self.iconBlurKey)
-            })
-        }
-        alert.addAction(menuAction(title: "Cancel", style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = self
-            popover.sourceRect = self.bounds
-        }
         topVC.present(alert, animated: true)
     }
 
@@ -469,6 +398,16 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
     }
 
     private func populateButtons() {
+        let opacityLevels = [0.02, 0.5, 1.0]
+        let opacityControl = UISegmentedControl(items: ["2%", "50%", "Full"])
+        let currentOpacity = HNFloatingMenu.shared.savedIconOpacity
+        opacityControl.selectedSegmentIndex = opacityLevels.indices.min {
+            abs(opacityLevels[$0] - currentOpacity) < abs(opacityLevels[$1] - currentOpacity)
+        } ?? 2
+        opacityControl.addTarget(self, action: #selector(iconOpacityChanged(_:)), for: .valueChanged)
+        stackView.addArrangedSubview(opacityControl)
+        opacityControl.heightAnchor.constraint(equalToConstant: 36).isActive = true
+
         addButton(title: "⏰ Check-In") { [weak self] in
             guard let top = self else { return }
             HNAttendanceHook.performAutomaticClock(clockType: 1) { success, msg in
@@ -543,18 +482,6 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
             self?.reloadMenu()
         }
 
-        addButton(title: "🎨 Theme: \(HNThemeManager.mode.title)") { [weak self] in
-            guard let top = self else { return }
-            HNFloatingMenu.shared.showThemeMenuFrom(top) {
-                self?.reloadMenu()
-            }
-        }
-
-        addButton(title: "🌫️ Blur Icon") { [weak self] in
-            guard let top = self else { return }
-            HNFloatingMenu.shared.showIconBlurMenuFrom(top)
-        }
-
         addButton(title: "📂 Import / Export Zalo JSON") {
             guard let top = HNFloatingMenu.shared.getTopWindowController() else { return }
             HNZaloJSONTransfer.shared.showOptions(from: top)
@@ -563,6 +490,12 @@ public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDel
         addButton(title: "❌ Cancel", isDestructive: true) {
             // Dismiss
         }
+    }
+
+    @objc private func iconOpacityChanged(_ sender: UISegmentedControl) {
+        let opacityLevels = [0.02, 0.5, 1.0]
+        guard opacityLevels.indices.contains(sender.selectedSegmentIndex) else { return }
+        HNFloatingMenu.shared.setIconOpacity(opacityLevels[sender.selectedSegmentIndex])
     }
 
     private func reloadMenu() {
