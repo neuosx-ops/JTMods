@@ -203,6 +203,16 @@ public class HNDeliveryDetailHook: NSObject {
             topVC.present(alert, animated: true)
         })
 
+        sheet.addAction(UIAlertAction(title: "Cập nhật trạng thái Zalo ✅", style: .default) { _ in
+            let workflow = HNCompactWorkflow.shared
+            HNJTSheetHook.updateZaloStatus(
+                phone: workflow.currentPhoneNumber,
+                waybillNo: workflow.currentWaybillNo,
+                name: workflow.currentReceiverName,
+                from: topVC
+            )
+        })
+
         // Button Huỷ
         sheet.addAction(UIAlertAction(title: "Huỷ", style: .cancel))
 

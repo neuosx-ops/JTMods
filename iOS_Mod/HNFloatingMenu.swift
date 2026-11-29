@@ -10,7 +10,7 @@ private func hnmod_bootstrap_anchor()
 
 @objc(HNFloatingMenu)
 public class HNFloatingMenu: UIView {
-    private static let iconOpacityKey = "hnmod_floating_icon_opacity"
+    private static let iconBlurKey = "hnmod_floating_icon_blur"
 
     @objc public static let shared: HNFloatingMenu = {
         // UIView phải được tạo trên main thread
@@ -33,6 +33,8 @@ public class HNFloatingMenu: UIView {
     }
 
     private var floatingButton: UIButton!
+    private let iconBlurView = UIVisualEffectView(effect: nil)
+    private var iconBlurAnimator: UIViewPropertyAnimator?
 
     /// Đã đặt vị trí mặc định lần đầu chưa (tránh reset vị trí user đã kéo)
     private var hasPlacedInitially = false
@@ -82,8 +84,6 @@ public class HNFloatingMenu: UIView {
     }
 
     private func setupFloatingButton() {
-        let savedOpacity = UserDefaults.standard.object(forKey: Self.iconOpacityKey) as? Double ?? 1.0
-        alpha = CGFloat(savedOpacity)
         self.layer.cornerRadius = 22
         self.layer.shadowColor = UIColor.black.cgColor
         self.layer.shadowOpacity = 0.3
@@ -100,8 +100,37 @@ public class HNFloatingMenu: UIView {
 
         self.addSubview(floatingButton)
 
+        iconBlurView.frame = bounds
+        iconBlurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        iconBlurView.layer.cornerRadius = 22
+        iconBlurView.clipsToBounds = true
+        iconBlurView.isUserInteractionEnabled = false
+        addSubview(iconBlurView)
+        setIconBlurIntensity(
+            CGFloat(UserDefaults.standard.double(forKey: Self.iconBlurKey))
+        )
+
         let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         self.addGestureRecognizer(panGesture)
+    }
+
+    private func setIconBlurIntensity(_ intensity: CGFloat) {
+        let intensity = min(max(intensity, 0), 1)
+        iconBlurAnimator?.stopAnimation(true)
+        iconBlurAnimator = nil
+        iconBlurView.effect = nil
+
+        guard intensity > 0 else {
+            return
+        }
+
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+            self?.iconBlurView.effect = UIBlurEffect(style: .systemMaterial)
+        }
+        animator.startAnimation()
+        animator.pauseAnimation()
+        animator.fractionComplete = intensity
+        iconBlurAnimator = animator
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -243,10 +272,13 @@ public class HNFloatingMenu: UIView {
         let alert = UIAlertController(title: "Theme Mode", message: nil, preferredStyle: .actionSheet)
         applyHarmonyOSFont(to: alert)
 
+        let currentMode = HNThemeManager.mode
         for mode in HNThemeMode.allCases {
-            let title = mode.title + (HNThemeManager.mode == mode ? " ✓" : "")
+            let title = mode.title + (currentMode == mode ? " ✓" : "")
             alert.addAction(menuAction(title: title, style: .default) { _ in
-                HNThemeManager.mode = mode
+                if HNThemeManager.mode != mode {
+                    HNThemeManager.mode = mode
+                }
                 completion?()
             })
         }
@@ -259,24 +291,24 @@ public class HNFloatingMenu: UIView {
         topVC.present(alert, animated: true)
     }
 
-    @objc public func showIconOpacityMenuFrom(_ topVC: UIViewController) {
-        let alert = UIAlertController(title: "Icon Opacity", message: nil, preferredStyle: .actionSheet)
+    @objc public func showIconBlurMenuFrom(_ topVC: UIViewController) {
+        let alert = UIAlertController(title: "Icon Blur", message: nil, preferredStyle: .actionSheet)
         applyHarmonyOSFont(to: alert)
 
-        let options: [(title: String, opacity: Double)] = [
-            ("2%", 0.02),
-            ("25%", 0.25),
-            ("50%", 0.5),
-            ("75%", 0.75),
-            ("100%", 1.0)
+        let options: [(title: String, intensity: Double)] = [
+            ("Off", 0),
+            ("Light", 0.25),
+            ("Medium", 0.5),
+            ("Strong", 0.75),
+            ("Maximum", 1)
         ]
+        let savedIntensity = UserDefaults.standard.double(forKey: Self.iconBlurKey)
         for option in options {
-            let savedOpacity = UserDefaults.standard.object(forKey: Self.iconOpacityKey) as? Double ?? 1.0
-            let title = option.title + (savedOpacity == option.opacity ? " ✓" : "")
+            let title = option.title + (savedIntensity == option.intensity ? " ✓" : "")
             alert.addAction(menuAction(title: title, style: .default) { [weak self] _ in
                 guard let self = self else { return }
-                self.alpha = CGFloat(option.opacity)
-                UserDefaults.standard.set(option.opacity, forKey: Self.iconOpacityKey)
+                self.setIconBlurIntensity(CGFloat(option.intensity))
+                UserDefaults.standard.set(option.intensity, forKey: Self.iconBlurKey)
             })
         }
         alert.addAction(menuAction(title: "Cancel", style: .cancel))
@@ -337,5 +369,351 @@ public class HNFloatingMenu: UIView {
             top = presented
         }
         return top
+    }
+}
+
+@objc(HNQuickMenuViewController)
+public class HNQuickMenuViewController: UIViewController, UIGestureRecognizerDelegate {
+    private let containerView = UIView()
+    private let scrollView = UIScrollView()
+    private let stackView = UIStackView()
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        setupUI()
+    }
+
+    private func setupUI() {
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.5)
+
+        containerView.backgroundColor = UIColor.secondarySystemBackground
+        containerView.layer.cornerRadius = 24
+        containerView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        containerView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(containerView)
+
+        let titleLabel = UILabel()
+        titleLabel.text = "NeuOSX Menu"
+        titleLabel.font = UIFont(name: "HarmonyOS_Sans_Bold", size: 18) ?? UIFont.boldSystemFont(ofSize: 18)
+        titleLabel.textColor = .label
+        titleLabel.textAlignment = .center
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(titleLabel)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(scrollView)
+
+        stackView.axis = .vertical
+        stackView.spacing = 8
+        stackView.alignment = .fill
+        stackView.distribution = .fill
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            containerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            containerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            containerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            containerView.heightAnchor.constraint(equalToConstant: 520),
+
+            titleLabel.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 16),
+            titleLabel.centerXAnchor.constraint(equalTo: containerView.centerXAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
+            scrollView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 16),
+            scrollView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -16),
+            scrollView.bottomAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
+        ])
+
+        populateButtons()
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(dismissModal))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+    }
+
+    private func addButton(title: String, isDestructive: Bool = false, action: @escaping () -> Void) {
+        let btn = UIButton(type: .system)
+        btn.setTitle(title, for: .normal)
+        btn.titleLabel?.font = UIFont(name: "HarmonyOS_Sans_Medium", size: 16) ?? UIFont.systemFont(ofSize: 16, weight: .medium)
+        btn.setTitleColor(isDestructive ? .systemRed : .label, for: .normal)
+        btn.backgroundColor = UIColor.systemBackground
+        btn.layer.cornerRadius = 12
+        btn.contentHorizontalAlignment = .left
+        btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+
+        let actionWrapper = ActionWrapper(action: action)
+        objc_setAssociatedObject(btn, "btnAction", actionWrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        btn.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
+
+        stackView.addArrangedSubview(btn)
+        btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    }
+
+    private func addToggle(title: String, isOn: Bool, action: @escaping (Bool) -> Void) {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.isLayoutMarginsRelativeArrangement = true
+        row.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+        row.backgroundColor = .systemBackground
+        row.layer.cornerRadius = 12
+
+        let label = UILabel()
+        label.text = title
+        label.font = UIFont(name: "HarmonyOS_Sans_Medium", size: 16) ?? UIFont.systemFont(ofSize: 16, weight: .medium)
+        label.textColor = .label
+
+        let toggle = UISwitch()
+        toggle.isOn = isOn
+        toggle.addTarget(self, action: #selector(toggleChanged(_:)), for: .valueChanged)
+        objc_setAssociatedObject(
+            toggle,
+            "toggleAction",
+            ToggleActionWrapper(action: action),
+            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        )
+
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(toggle)
+        stackView.addArrangedSubview(row)
+        row.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    }
+
+    @objc private func buttonTapped(_ sender: UIButton) {
+        if let wrapper = objc_getAssociatedObject(sender, "btnAction") as? ActionWrapper {
+            dismiss(animated: true) {
+                wrapper.action()
+            }
+        }
+    }
+
+    @objc private func toggleChanged(_ sender: UISwitch) {
+        let wrapper = objc_getAssociatedObject(sender, "toggleAction") as? ToggleActionWrapper
+        wrapper?.action(sender.isOn)
+    }
+
+    @objc private func dismissModal() {
+        dismiss(animated: true)
+    }
+
+    private func populateButtons() {
+        addButton(title: "⏰ Check-In") { [weak self] in
+            guard let top = self else { return }
+            HNAttendanceHook.performAutomaticClock(clockType: 1) { success, msg in
+                let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
+                alertResult.addAction(UIAlertAction(title: "OK", style: .default))
+                top.present(alertResult, animated: true)
+            }
+        }
+
+        addButton(title: "⏰ Check-Out") { [weak self] in
+            guard let top = self else { return }
+            HNAttendanceHook.performAutomaticClock(clockType: 2) { success, msg in
+                let alertResult = UIAlertController(title: success ? "Success ✅" : "Failed ❌", message: msg, preferredStyle: .alert)
+                alertResult.addAction(UIAlertAction(title: "OK", style: .default))
+                top.present(alertResult, animated: true)
+            }
+        }
+
+        addButton(title: "👤 Face Photo") {
+            if let top = HNFloatingMenu.shared.getTopWindowController() {
+                HNPickerHelper.showPicker(in: top) { image in
+                    if let img = image {
+                        HNAttendanceHook.saveFacePhoto(img)
+                        let successAlert = UIAlertController(title: "Saved ✅", message: "Face photo updated.", preferredStyle: .alert)
+                        successAlert.addAction(UIAlertAction(title: "OK", style: .default))
+                        top.present(successAlert, animated: true)
+                    } else {
+                        let errAlert = UIAlertController(title: "Error", message: "No image selected.", preferredStyle: .alert)
+                        errAlert.addAction(UIAlertAction(title: "OK", style: .default))
+                        top.present(errAlert, animated: true)
+                    }
+                }
+            }
+        }
+
+        addButton(title: "🛠️ STK Config") { [weak self] in
+            guard let top = self else { return }
+            HNBankConfig.presentConfiguration(from: top)
+        }
+
+        addButton(title: "🕒 Call Log") { [weak self] in
+            guard let top = self else { return }
+            HNFakeCallHistoryViewController.presentInputDialog(from: top)
+        }
+
+        let savedLocTitle = HNLocationHook.savedLatitude != 0 ? "🎯 Save Location (Saved)" : "🎯 Save Location"
+        addButton(title: savedLocTitle) { [weak self] in
+            guard let top = self else { return }
+            HNLocationHook.shared.captureAndSaveCurrentLocation(from: top)
+        }
+
+        addButton(title: "📍 Manual Coordinates") { [weak self] in
+            guard let top = self else { return }
+            HNFloatingMenu.shared.showManualCoordinateInputFrom(top)
+        }
+
+        if let googleMapsURL = HNLocationHook.googleMapsURL {
+            addButton(title: "🗺️ Google Maps") {
+                UIApplication.shared.open(googleMapsURL, options: [:], completionHandler: nil)
+            }
+        }
+
+        let fakeLocText = HNLocationHook.isFakeLocationEnabled ? "📍 Fake Location: ON" : "📍 Fake Location: OFF"
+        addButton(title: fakeLocText) { [weak self] in
+            HNLocationHook.isFakeLocationEnabled.toggle()
+            self?.reloadMenu()
+        }
+
+        let fakeCallText = HNURLProtocol.isFakeCallEnabled ? "📞 Fake Call: ON" : "📞 Fake Call: OFF"
+        addButton(title: fakeCallText) { [weak self] in
+            HNURLProtocol.isFakeCallEnabled.toggle()
+            self?.reloadMenu()
+        }
+
+        addButton(title: "🎨 Theme: \(HNThemeManager.mode.title)") { [weak self] in
+            guard let top = self else { return }
+            HNFloatingMenu.shared.showThemeMenuFrom(top) {
+                self?.reloadMenu()
+            }
+        }
+
+        addToggle(title: "Watermark Overlay", isOn: HNWatermarkOverlayManager.isEnabled) {
+            HNWatermarkOverlayManager.setEnabled($0)
+        }
+
+        addButton(title: "🌫️ Blur Icon") { [weak self] in
+            guard let top = self else { return }
+            HNFloatingMenu.shared.showIconBlurMenuFrom(top)
+        }
+
+        addButton(title: "📂 Import / Export Zalo JSON") {
+            guard let top = HNFloatingMenu.shared.getTopWindowController() else { return }
+            HNZaloJSONTransfer.shared.showOptions(from: top)
+        }
+
+        addButton(title: "❌ Cancel", isDestructive: true) {
+            // Dismiss
+        }
+    }
+
+    private func reloadMenu() {
+        dismiss(animated: false) {
+            if let top = HNFloatingMenu.shared.getTopWindowController() {
+                let menu = HNQuickMenuViewController()
+                menu.modalPresentationStyle = .overFullScreen
+                top.present(menu, animated: false)
+            }
+        }
+    }
+
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        return touch.view === view
+    }
+}
+
+private final class ActionWrapper: NSObject {
+    let action: () -> Void
+    init(action: @escaping () -> Void) {
+        self.action = action
+        super.init()
+    }
+}
+
+private final class ToggleActionWrapper: NSObject {
+    let action: (Bool) -> Void
+
+    init(action: @escaping (Bool) -> Void) {
+        self.action = action
+        super.init()
+    }
+}
+
+private final class HNZaloJSONTransfer: NSObject, UIDocumentPickerDelegate {
+    static let shared = HNZaloJSONTransfer()
+    private weak var presenter: UIViewController?
+
+    func showOptions(from presenter: UIViewController) {
+        let alert = UIAlertController(title: "Danh sách khách Zalo", message: nil, preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "Xuất JSON sang Tệp", style: .default) { [weak self] _ in
+            self?.export(from: presenter)
+        })
+        alert.addAction(UIAlertAction(title: "Nhập JSON từ Tệp", style: .default) { [weak self] _ in
+            self?.importJSON(from: presenter)
+        })
+        alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 0,
+                height: 0
+            )
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(alert, animated: true)
+    }
+
+    private func export(from presenter: UIViewController) {
+        let url = HNZaloConfig.shared.fileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            showMessage("Không tìm thấy tệp danh sách Zalo để xuất.", from: presenter)
+            return
+        }
+        self.presenter = presenter
+        let picker = UIDocumentPickerViewController(url: url, in: .exportToService)
+        picker.delegate = self
+        presenter.present(picker, animated: true)
+    }
+
+    private func importJSON(from presenter: UIViewController) {
+        self.presenter = presenter
+        let picker = UIDocumentPickerViewController(documentTypes: ["public.json"], in: .import)
+        picker.delegate = self
+        presenter.present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let confirm = UIAlertController(
+            title: "Thay danh sách Zalo hiện tại?",
+            message: "Tệp đã chọn sẽ thay thế toàn bộ danh sách đang lưu.",
+            preferredStyle: .alert
+        )
+        confirm.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+        confirm.addAction(UIAlertAction(title: "Thay thế", style: .destructive) { [weak self] _ in
+            do {
+                try HNZaloConfig.shared.importJSON(from: url)
+                HNJTSheetHook.refreshZaloBadges()
+                self?.showMessage("Đã nhập danh sách Zalo thành công.", from: self?.presenter)
+            } catch {
+                self?.showMessage("Không thể nhập JSON: \(error.localizedDescription)", from: self?.presenter)
+            }
+        })
+        let host = UIApplication.shared.topViewController() ?? presenter
+        host?.present(confirm, animated: true)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        presenter = nil
+    }
+
+    private func showMessage(_ message: String, from presenter: UIViewController?) {
+        self.presenter = nil
+        DispatchQueue.main.async {
+            guard let host = UIApplication.shared.topViewController() ?? presenter else { return }
+            let alert = UIAlertController(title: "Danh sách khách Zalo", message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            host.present(alert, animated: true)
+        }
     }
 }

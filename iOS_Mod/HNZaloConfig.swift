@@ -20,6 +20,19 @@
 import Foundation
 
 final class HNZaloConfig {
+    enum ImportError: LocalizedError {
+        case invalidFormat
+        case invalidPhone(row: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidFormat:
+                return "Tệp phải là JSON danh sách khách hoặc object có contacts/data/list."
+            case .invalidPhone(let row):
+                return "Không đọc được số điện thoại hợp lệ ở dòng \(row)."
+            }
+        }
+    }
 
     static let shared = HNZaloConfig()
     static let fileName = "HNZaloContacts.json"
@@ -42,6 +55,49 @@ final class HNZaloConfig {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return dir.appendingPathComponent(HNZaloConfig.fileName)
+    }
+
+    func importJSON(from source: URL) throws {
+        let accessing = source.startAccessingSecurityScopedResource()
+        defer {
+            if accessing {
+                source.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let data = try Data(contentsOf: source)
+        let object = try JSONSerialization.jsonObject(with: data)
+        let rows: [[String: Any]]?
+        if let array = object as? [[String: Any]] {
+            rows = array
+        } else if let dictionary = object as? [String: Any] {
+            rows = (dictionary["contacts"] ?? dictionary["data"] ?? dictionary["list"]) as? [[String: Any]]
+        } else {
+            rows = nil
+        }
+
+        guard let rows = rows else {
+            throw ImportError.invalidFormat
+        }
+        for (index, row) in rows.enumerated() {
+            let rawPhone = HNZaloConfig.value(in: row, keys: HNZaloConfig.phoneKeys).value
+            let phone: String
+            if let value = rawPhone as? String {
+                phone = value
+            } else if let value = rawPhone as? NSNumber {
+                phone = value.stringValue
+            } else {
+                throw ImportError.invalidPhone(row: index + 1)
+            }
+            guard !HNZaloConfig.normalize(phone).isEmpty else {
+                throw ImportError.invalidPhone(row: index + 1)
+            }
+        }
+
+        lock.lock()
+        defer { lock.unlock() }
+        try data.write(to: fileURL, options: .atomic)
+        reloadIfNeeded(force: true)
     }
 
     private init() {

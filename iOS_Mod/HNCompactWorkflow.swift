@@ -815,10 +815,19 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
             viewController.present(updateAlert, animated: true)
         })
 
+        let updateZaloAction = UIAlertAction(title: "Cập nhật trạng thái Zalo ✅", style: .default) { _ in
+            HNJTSheetHook.updateZaloStatus(
+                phone: phoneNumber,
+                waybillNo: barCode,
+                name: self.currentReceiverName,
+                from: viewController
+            )
+        }
+
         let cancelAction = UIAlertAction(title: "Huỷ", style: .cancel, handler: nil)
 
         let futuraFont = UIFont(name: "HarmonyOS_Sans_Medium", size: 18) ?? UIFont.systemFont(ofSize: 18)
-        [callAction, smsAction, zaloSmsAction, downScreenAction, updatePhoneAction, fakeCallAction, cancelAction].forEach { action in
+        [callAction, smsAction, zaloSmsAction, downScreenAction, updatePhoneAction, updateZaloAction, fakeCallAction, cancelAction].forEach { action in
             if action.responds(to: NSSelectorFromString("set_titleTextFont:")) {
                 action.setValue(futuraFont, forKey: "_titleTextFont")
             }
@@ -829,6 +838,7 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
         alert.addAction(zaloSmsAction)
         alert.addAction(downScreenAction)
         alert.addAction(updatePhoneAction)
+        alert.addAction(updateZaloAction)
         alert.addAction(fakeCallAction)
         alert.addAction(cancelAction)
 

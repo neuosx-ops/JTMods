@@ -72,6 +72,7 @@ private enum HNJTSheetAssociations {
     static var copyPhoneTargetKey: UInt8 = 10
     static var downScreenTargetKey: UInt8 = 11
     static var updatePhoneTargetKey: UInt8 = 13
+    static var updateZaloTargetKey: UInt8 = 14
 }
 
 private final class HNJTSheetTTFastTarget: NSObject {
@@ -458,6 +459,62 @@ private final class HNJTSheetUpdatePhoneTarget: NSObject {
     }
 }
 
+private final class HNJTSheetUpdateZaloTarget: NSObject {
+    weak var sheet: UIViewController?
+
+    init(sheet: UIViewController) {
+        self.sheet = sheet
+        super.init()
+    }
+
+    @objc func runUpdateZaloFlow() {
+        guard let sheet = sheet else { return }
+        let workflow = HNCompactWorkflow.shared
+        let presenter = sheet.presentingViewController ?? UIApplication.shared.topViewController() ?? sheet
+        let targetView = HNJTSheetHook.findTargetCellOrCardView(for: sheet, in: presenter) ?? presenter.view
+        var waybillNo = ""
+        var encPhone = ""
+        var name = ""
+
+        if let targetView = targetView {
+            let details = HNJTSheetHook.extractCellOrderDetails(from: targetView)
+            name = details.name
+            waybillNo = details.waybillNo
+            let texts = HNJTSheetHook.extractAllVisibleTexts(in: targetView)
+            if let cached = workflow.findCachedOrder(maskedPhone: details.maskedPhone, name: name, textInViews: texts) {
+                if waybillNo.isEmpty { waybillNo = cached.waybillId }
+                if cached.waybillId == waybillNo { encPhone = cached.encPhone }
+            }
+        }
+
+        let update: () -> Void = {
+            let show = { (phone: String?) in
+                let host = UIApplication.shared.topViewController() ?? presenter
+                HNJTSheetHook.updateZaloStatus(
+                    phone: phone ?? workflow.currentPhoneNumber,
+                    waybillNo: waybillNo,
+                    name: name.isEmpty ? workflow.currentReceiverName : name,
+                    from: host
+                )
+            }
+
+            if !waybillNo.isEmpty || !encPhone.isEmpty {
+                workflow.resolveFullReceiverPhone(waybillNo: waybillNo, encPhone: encPhone) { phone in
+                    DispatchQueue.main.async { show(phone) }
+                }
+            } else {
+                show(workflow.currentPhoneNumber)
+            }
+        }
+
+        if sheet.presentingViewController != nil {
+            sheet.dismiss(animated: true, completion: update)
+        } else {
+            update()
+        }
+    }
+}
+
 private final class HNJTSheetHNFlashTarget: NSObject {
     weak var sheet: UIViewController?
     // Dùng cho nút HN Flash gắn thẳng trên thẻ đơn (không có sheet "Gọi"): giữ 1 VC rỗng làm "sheet" ảo
@@ -707,7 +764,8 @@ public class HNJTSheetHook: NSObject {
         let copyPhoneButton = makeButton("Copy SĐT 📋", id: "hnmod-copy-phone", color: UIColor(red: 0.12, green: 0.6, blue: 0.32, alpha: 1.0))
         let downScreenButton = makeButton("Down Screen 📲", id: "hnmod-down-screen", color: UIColor(red: 0.85, green: 0.35, blue: 0.15, alpha: 1.0))
         let updatePhoneButton = makeButton("Update SĐT ✏️", id: "hnmod-update-phone", color: UIColor(red: 0.6, green: 0.2, blue: 0.8, alpha: 1.0))
-        let newButtons = [ttFastButton, zaloSmsButton, copyPhoneButton, downScreenButton, updatePhoneButton]
+        let updateZaloButton = makeButton("Update Zalo ✅", id: "hnmod-update-zalo", color: UIColor(red: 0.0, green: 0.55, blue: 0.35, alpha: 1.0))
+        let newButtons = [ttFastButton, zaloSmsButton, copyPhoneButton, downScreenButton, updatePhoneButton, updateZaloButton]
 
         var buttonHeight: CGFloat = 50
         var buttonFont = UIFont.systemFont(ofSize: 17)
@@ -755,11 +813,16 @@ public class HNJTSheetHook: NSObject {
         objc_setAssociatedObject(sheet, &HNJTSheetAssociations.updatePhoneTargetKey, updatePhoneTarget, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         updatePhoneButton.addTarget(updatePhoneTarget, action: #selector(HNJTSheetUpdatePhoneTarget.runUpdatePhoneFlow), for: .touchUpInside)
 
+        let updateZaloTarget = HNJTSheetUpdateZaloTarget(sheet: sheet)
+        objc_setAssociatedObject(sheet, &HNJTSheetAssociations.updateZaloTargetKey, updateZaloTarget, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        updateZaloButton.addTarget(updateZaloTarget, action: #selector(HNJTSheetUpdateZaloTarget.runUpdateZaloFlow), for: .touchUpInside)
+
         stackView.insertArrangedSubview(ttFastButton, at: insertIndex)
         stackView.insertArrangedSubview(zaloSmsButton, at: insertIndex + 1)
         stackView.insertArrangedSubview(copyPhoneButton, at: insertIndex + 2)
         stackView.insertArrangedSubview(downScreenButton, at: insertIndex + 3)
         stackView.insertArrangedSubview(updatePhoneButton, at: insertIndex + 4)
+        stackView.insertArrangedSubview(updateZaloButton, at: insertIndex + 5)
 
         stackView.setNeedsLayout()
         sheet.view.setNeedsLayout()
@@ -1892,6 +1955,74 @@ private final class HNZaloReturnWatcher {
 }
 
 extension HNJTSheetHook {
+
+    static func updateZaloStatus(phone: String, waybillNo: String, name: String = "", from presenter: UIViewController) {
+        let workflow = HNCompactWorkflow.shared
+
+        let showChoices: (String) -> Void = { rawPhone in
+            guard !rawPhone.contains("*"), !HNZaloConfig.normalize(rawPhone).isEmpty else {
+                showToast(message: "Không lấy được SĐT đầy đủ của khách.", in: presenter.view)
+                return
+            }
+
+            let targetPhone = HNZaloConfig.shared.effectivePhone(rawPhone)
+            let originalPhone = HNZaloConfig.normalize(rawPhone)
+            let currentStatus: String
+            if let hasZalo = HNZaloConfig.shared.hasZalo(targetPhone) {
+                currentStatus = hasZalo ? "Có Zalo" : "Không có Zalo"
+            } else {
+                currentStatus = "Chưa thiết lập"
+            }
+
+            let alert = UIAlertController(
+                title: "Cập nhật trạng thái Zalo",
+                message: "\(name.isEmpty ? targetPhone : name)\nHiện tại: \(currentStatus)",
+                preferredStyle: .actionSheet
+            )
+            alert.addAction(UIAlertAction(title: "💬 Có Zalo", style: .default) { _ in
+                HNZaloConfig.shared.setZalo(targetPhone, true, name: name)
+                if HNZaloConfig.normalize(targetPhone) != originalPhone {
+                    HNZaloConfig.shared.setZalo(originalPhone, true, name: name)
+                }
+                refreshZaloBadges()
+                showToast(message: "Đã cập nhật: khách có Zalo.", in: presenter.view)
+            })
+            alert.addAction(UIAlertAction(title: "✉️ Không có Zalo", style: .default) { _ in
+                HNZaloConfig.shared.setZalo(targetPhone, false, name: name)
+                if HNZaloConfig.normalize(targetPhone) != originalPhone {
+                    HNZaloConfig.shared.setZalo(originalPhone, false, name: name)
+                }
+                refreshZaloBadges()
+                showToast(message: "Đã cập nhật: khách không có Zalo.", in: presenter.view)
+            })
+            alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
+            if let popover = alert.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.midX,
+                    y: presenter.view.bounds.midY,
+                    width: 0,
+                    height: 0
+                )
+                popover.permittedArrowDirections = []
+            }
+            presenter.present(alert, animated: true)
+        }
+
+        if phone.isEmpty || phone.contains("*") {
+            guard !waybillNo.isEmpty else {
+                showToast(message: "Không lấy được SĐT đầy đủ của khách.", in: presenter.view)
+                return
+            }
+            workflow.prefillFromWaybillNo(waybillNo) { _ in
+                DispatchQueue.main.async {
+                    showChoices(workflow.currentPhoneNumber)
+                }
+            }
+        } else {
+            showChoices(phone)
+        }
+    }
 
     /// Điểm vào duy nhất cho "Gửi Zalo/SMS". `phone` phải là SĐT đầy đủ (không có dấu *).
     /// Tra HNZaloConfig: có Zalo -> ảnh QR + mở Zalo; không có -> SMS (luồng STK cũ);
