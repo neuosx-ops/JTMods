@@ -352,7 +352,6 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
                     let sku = detailText("customerNetworkName")
                     let sellerSku = detailText("waybillSourceName")
                     let quantity = detailText("goodsNumber", "quantity")
-                    let weight = detailText("weight", "actualWeight")
                     let orderId = detailText("orderId")
                     let orderDate = detailText("outTime", "createTime", "orderTime", "createDate")
                     let phone = (dataMap["receiverMobilePhone"] as? String)
@@ -383,7 +382,6 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
                         HNCompactWorkflow.shared.currentSku = sku
                         HNCompactWorkflow.shared.currentSellerSku = sellerSku
                         HNCompactWorkflow.shared.currentQuantity = quantity
-                        HNCompactWorkflow.shared.currentWeight = weight
                         HNCompactWorkflow.shared.currentOrderId = orderId
                         HNCompactWorkflow.shared.currentOrderDate = orderDate
                         HNCompactWorkflow.shared.currentAddress = address

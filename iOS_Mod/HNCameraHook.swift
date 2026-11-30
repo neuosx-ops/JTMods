@@ -130,25 +130,26 @@ import AVFoundation
                 _ text: String,
                 in rect: CGRect,
                 fontSize: CGFloat,
-                background: Bool = false,
-                alignment: NSTextAlignment = .left
+                alignment: NSTextAlignment = .left,
+                color: UIColor = .black,
+                weight: UIFont.Weight = .medium,
+                fontName: String? = nil,
+                wraps: Bool = false
             ) {
-                if background {
-                    context.cgContext.setFillColor(UIColor.white.withAlphaComponent(0.94).cgColor)
-                    context.cgContext.fill(rect)
-                }
                 let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !value.isEmpty else { return }
 
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = alignment
-                paragraph.lineBreakMode = .byTruncatingTail
+                paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
                 var size = fontSize
                 var attributes: [NSAttributedString.Key: Any] = [:]
                 repeat {
+                    let font = fontName.flatMap { UIFont(name: $0, size: size) }
+                        ?? UIFont.systemFont(ofSize: size, weight: weight)
                     attributes = [
-                        .font: UIFont.systemFont(ofSize: size, weight: .medium),
-                        .foregroundColor: UIColor.black,
+                        .font: font,
+                        .foregroundColor: color,
                         .paragraphStyle: paragraph
                     ]
                     let measured = (value as NSString).boundingRect(
@@ -163,18 +164,25 @@ import AVFoundation
                 (value as NSString).draw(in: rect.insetBy(dx: 2, dy: 1), withAttributes: attributes)
             }
 
-            drawText(houseNumber, in: CGRect(x: 337, y: 207, width: 42, height: 22), fontSize: 12, alignment: .center)
-            drawText(order.currentSenderName, in: CGRect(x: 402, y: 741, width: 112, height: 20), fontSize: 10, background: true)
-            drawText(order.currentReceiverName, in: CGRect(x: 402, y: 771, width: 112, height: 20), fontSize: 10, background: true)
-            drawText(order.currentAddress, in: CGRect(x: 316, y: 842, width: 188, height: 57), fontSize: 9, background: true)
-            drawText(order.currentWeight, in: CGRect(x: 584, y: 932, width: 60, height: 18), fontSize: 9, background: true, alignment: .center)
+            drawText(
+                houseNumber,
+                in: CGRect(x: 260, y: 217, width: 190, height: 150),
+                fontSize: 120,
+                alignment: .center,
+                color: .white,
+                weight: .bold,
+                fontName: "TimesNewRomanPS-BoldMT"
+            )
+            drawText(order.currentSenderName, in: CGRect(x: 390, y: 746, width: 133, height: 20), fontSize: 12)
+            drawText(order.currentReceiverName, in: CGRect(x: 390, y: 773, width: 133, height: 20), fontSize: 12)
+            drawText(order.currentAddress, in: CGRect(x: 316, y: 810, width: 190, height: 55), fontSize: 11, wraps: true)
             drawText(order.currentOrderId.isEmpty ? order.currentWaybillNo : order.currentOrderId,
-                    in: CGRect(x: 526, y: 957, width: 112, height: 18), fontSize: 9, background: true)
-            drawText(order.currentOrderDate, in: CGRect(x: 545, y: 980, width: 93, height: 18), fontSize: 9, background: true)
-            drawText(order.currentGoodsName, in: CGRect(x: 298, y: 1050, width: 151, height: 48), fontSize: 8)
-            drawText(order.currentSku, in: CGRect(x: 450, y: 1050, width: 67, height: 48), fontSize: 8)
-            drawText(order.currentSellerSku, in: CGRect(x: 518, y: 1050, width: 103, height: 48), fontSize: 8)
-            drawText(order.currentQuantity, in: CGRect(x: 622, y: 1050, width: 42, height: 48), fontSize: 8, alignment: .center)
+                    in: CGRect(x: 558, y: 957, width: 82, height: 18), fontSize: 8)
+            drawText(order.currentOrderDate, in: CGRect(x: 558, y: 980, width: 82, height: 18), fontSize: 8)
+            drawText(order.currentGoodsName, in: CGRect(x: 298, y: 1050, width: 151, height: 48), fontSize: 10, wraps: true)
+            drawText(order.currentSku, in: CGRect(x: 450, y: 1050, width: 67, height: 48), fontSize: 10, wraps: true)
+            drawText(order.currentSellerSku, in: CGRect(x: 518, y: 1050, width: 103, height: 48), fontSize: 10, wraps: true)
+            drawText(order.currentQuantity, in: CGRect(x: 622, y: 1050, width: 42, height: 48), fontSize: 10, alignment: .center)
         }
 
         UIImageWriteToSavedPhotosAlbum(stampedImage, HNPhotoStampSaver.shared,

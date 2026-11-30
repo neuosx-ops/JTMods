@@ -77,7 +77,6 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
     public var currentSku: String = ""
     public var currentSellerSku: String = ""
     public var currentQuantity: String = ""
-    public var currentWeight: String = ""
     public var currentOrderId: String = ""
     public var currentOrderDate: String = ""
 
@@ -125,7 +124,6 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
         currentSku = ""
         currentSellerSku = ""
         currentQuantity = ""
-        currentWeight = ""
         currentOrderId = ""
         currentOrderDate = ""
         currentBarCodeListStr = ""
