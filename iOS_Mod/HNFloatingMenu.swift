@@ -5,6 +5,8 @@
 
 import UIKit
 
+private var buttonActionAssociationKey: UInt8 = 0
+
 @_silgen_name("hnmod_bootstrap_anchor")
 private func hnmod_bootstrap_anchor()
 
@@ -370,7 +372,7 @@ public class HNQuickMenuViewController: UIViewController {
         btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
 
         let actionWrapper = ActionWrapper(action: action)
-        objc_setAssociatedObject(btn, "btnAction", actionWrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(btn, &buttonActionAssociationKey, actionWrapper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         btn.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
 
         return btn
@@ -401,7 +403,7 @@ public class HNQuickMenuViewController: UIViewController {
     }
 
     @objc private func buttonTapped(_ sender: UIButton) {
-        if let wrapper = objc_getAssociatedObject(sender, "btnAction") as? ActionWrapper {
+        if let wrapper = objc_getAssociatedObject(sender, &buttonActionAssociationKey) as? ActionWrapper {
             wrapper.action()
         }
     }

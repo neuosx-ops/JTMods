@@ -131,10 +131,11 @@ import AVFoundation
                 in rect: CGRect,
                 fontSize: CGFloat,
                 alignment: NSTextAlignment = .left,
-                color: UIColor = .black,
+                color: UIColor = UIColor(white: 0.25, alpha: 1),
                 weight: UIFont.Weight = .medium,
                 fontName: String? = nil,
-                wraps: Bool = false
+                wraps: Bool = false,
+                strokeWidth: CGFloat = 0
             ) {
                 let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !value.isEmpty else { return }
@@ -152,6 +153,10 @@ import AVFoundation
                         .foregroundColor: color,
                         .paragraphStyle: paragraph
                     ]
+                    if strokeWidth != 0 {
+                        attributes[.strokeColor] = color
+                        attributes[.strokeWidth] = strokeWidth
+                    }
                     let measured = (value as NSString).boundingRect(
                         with: CGSize(width: rect.width, height: rect.height),
                         options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -171,7 +176,8 @@ import AVFoundation
                 alignment: .center,
                 color: .white,
                 weight: .bold,
-                fontName: "TimesNewRomanPS-BoldMT"
+                fontName: "TimesNewRomanPS-BoldMT",
+                strokeWidth: -1
             )
             drawText(order.currentSenderName, in: CGRect(x: 390, y: 746, width: 133, height: 20), fontSize: 12)
             drawText(order.currentReceiverName, in: CGRect(x: 390, y: 773, width: 133, height: 20), fontSize: 12)
