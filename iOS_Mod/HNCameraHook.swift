@@ -215,30 +215,47 @@ import AVFoundation
         ])
     }
 
-    private static func findSaveButton(in view: UIView) -> UIButton? {
-        func search(_ current: UIView) -> UIButton? {
-            if let button = current as? UIButton {
-                guard !button.isHidden, button.alpha > 0.01,
-                      button.bounds.width > 0, button.bounds.height > 0 else {
-                    return nil
-                }
-                let titles = [button.currentTitle, button.titleLabel?.text]
-                    .compactMap { $0?.lowercased() }
-                let hasSaveTitle = titles.contains { $0.contains("save") || $0.contains("lưu") }
-                let hasSaveAction = button.allTargets.contains { target in
-                    let actions = button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? []
-                    return actions.contains { $0.localizedCaseInsensitiveContains("save") }
-                }
-                if hasSaveTitle || hasSaveAction {
-                    return button
-                }
+    private static func findSaveButton(in rootView: UIView) -> UIControl? {
+        var controls: [UIControl] = []
+
+        func collect(_ current: UIView) {
+            if let control = current as? UIControl,
+               !control.isHidden, control.alpha > 0.01,
+               control.isUserInteractionEnabled,
+               control.bounds.width >= 28, control.bounds.height >= 28 {
+                controls.append(control)
             }
-            for subview in current.subviews {
-                if let button = search(subview) { return button }
-            }
-            return nil
+            current.subviews.forEach(collect)
         }
-        return search(view)
+        collect(rootView)
+
+        let namedSaveControl = controls.first { control in
+            let button = control as? UIButton
+            let labels = [button?.currentTitle, button?.titleLabel?.text, control.accessibilityLabel, control.accessibilityIdentifier]
+                .compactMap { $0?.lowercased() }
+            let hasSaveLabel = labels.contains { $0.contains("save") || $0.contains("lưu") }
+            let hasSaveAction = control.allTargets.contains { target in
+                let actions = control.actions(forTarget: target, forControlEvent: .touchUpInside) ?? []
+                return actions.contains { $0.localizedCaseInsensitiveContains("save") }
+            }
+            return hasSaveLabel || hasSaveAction
+        }
+        if let namedSaveControl = namedSaveControl { return namedSaveControl }
+
+        let bounds = rootView.bounds
+        let bottomRightControls = controls.filter { control in
+            let frame = control.convert(control.bounds, to: rootView)
+            return frame.width <= 150 && frame.height <= 150
+                && frame.midX >= bounds.width * 0.72
+                && frame.midY >= bounds.height * 0.78
+                && frame.maxX <= bounds.maxX + 1
+                && frame.maxY <= bounds.maxY + 1
+        }
+        return bottomRightControls.max {
+            let leftFrame = $0.convert($0.bounds, to: rootView)
+            let rightFrame = $1.convert($1.bounds, to: rootView)
+            return leftFrame.midX + leftFrame.midY < rightFrame.midX + rightFrame.midY
+        }
     }
 
     @objc private static func handleStampButton(_ sender: UIButton) {
