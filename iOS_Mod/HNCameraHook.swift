@@ -4,7 +4,6 @@ import AVFoundation
 @objc public class HNCameraHook: NSObject {
     static var proxyKey: UInt8 = 0
     private static var stampButtonKey: UInt8 = 0
-    private static var autoCaptureCountdownKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
@@ -13,7 +12,7 @@ import AVFoundation
         swizzleAVCapturePhotoOutput()
     }
 
-    static func capturePendingPhotoAfterCountdown(in viewController: UIViewController) {
+    static func capturePendingPhotoImmediately(in viewController: UIViewController) {
         guard Thread.isMainThread,
               String(describing: type(of: viewController)).contains("SignCapture"),
               HNCompactWorkflow.shared.autoCapturePhotoPending else { return }
@@ -29,7 +28,7 @@ import AVFoundation
             return
         }
 
-        guard findShutterButton(in: rootView) != nil else {
+        guard let shutterButton = findShutterButton(in: rootView) else {
             guard attemptsRemaining > 0 else {
                 HNCompactWorkflow.shared.autoSavePhotoPending = false
                 showStampAlert(
@@ -45,13 +44,13 @@ import AVFoundation
             return
         }
 
-        showCaptureCountdown(in: viewController, secondsRemaining: 3)
+        shutterButton.sendActions(for: .touchUpInside)
     }
 
     static func autoSaveCapturedPhotoIfRequested() {
         guard HNCompactWorkflow.shared.autoSavePhotoPending else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            attemptAutoSavePhoto(retriesRemaining: 40)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            attemptAutoSavePhoto(retriesRemaining: 120, readySince: nil)
         }
     }
 
@@ -69,7 +68,7 @@ import AVFoundation
         )
     }
 
-    private static func attemptAutoSavePhoto(retriesRemaining: Int) {
+    private static func attemptAutoSavePhoto(retriesRemaining: Int, readySince: Date?) {
         let workflow = HNCompactWorkflow.shared
         guard workflow.autoSavePhotoPending else { return }
 
@@ -77,10 +76,18 @@ import AVFoundation
            let rootView = topViewController.viewIfLoaded,
            rootView.window != nil,
            let saveButton = findSaveButton(in: rootView),
-           saveButton.isEnabled {
-            workflow.autoSavePhotoPending = false
-            workflow.autoPhotoSaveActionTriggered = true
-            saveButton.sendActions(for: .touchUpInside)
+           saveButton.isEnabled,
+           !photoUploadInProgress(in: rootView) {
+            let readyTime = readySince ?? Date()
+            if Date().timeIntervalSince(readyTime) >= 0.8 {
+                workflow.autoSavePhotoPending = false
+                workflow.autoPhotoSaveActionTriggered = true
+                saveButton.sendActions(for: .touchUpInside)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                attemptAutoSavePhoto(retriesRemaining: retriesRemaining - 1, readySince: readyTime)
+            }
             return
         }
 
@@ -99,8 +106,39 @@ import AVFoundation
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            attemptAutoSavePhoto(retriesRemaining: retriesRemaining - 1)
+            attemptAutoSavePhoto(retriesRemaining: retriesRemaining - 1, readySince: nil)
         }
+    }
+
+    private static func photoUploadInProgress(in rootView: UIView) -> Bool {
+        let progressTerms = ["uploading", "đang tải", "đang upload", "loading", "đang xử lý", "processing"]
+        var inProgress = false
+
+        func inspect(_ view: UIView) {
+            guard !inProgress else { return }
+            if let activity = view as? UIActivityIndicatorView,
+               !activity.isHidden, activity.alpha > 0.01, activity.isAnimating {
+                inProgress = true
+                return
+            }
+            if let progress = view as? UIProgressView,
+               !progress.isHidden, progress.alpha > 0.01,
+               progress.bounds.width > 0, progress.progress < 0.999 {
+                inProgress = true
+                return
+            }
+            if let label = view as? UILabel,
+               !label.isHidden, label.alpha > 0.01,
+               let text = label.text?.lowercased(),
+               progressTerms.contains(where: { text.contains($0) }) {
+                inProgress = true
+                return
+            }
+            view.subviews.forEach(inspect)
+        }
+
+        inspect(rootView)
+        return inProgress
     }
 
     private static func isSignCaptureFlow(_ viewController: UIViewController) -> Bool {
@@ -112,85 +150,6 @@ import AVFoundation
             current = controller.presentingViewController ?? controller.parent
         }
         return false
-    }
-
-    private static func showCaptureCountdown(in viewController: UIViewController, secondsRemaining: Int) {
-        guard let rootView = viewController.viewIfLoaded else { return }
-        guard rootView.window != nil,
-              UIApplication.shared.topViewController() === viewController else {
-            removeCaptureCountdown(from: rootView)
-            HNCompactWorkflow.shared.autoSavePhotoPending = false
-            return
-        }
-
-        var countdownLabel = objc_getAssociatedObject(rootView, &autoCaptureCountdownKey) as? UILabel
-        if countdownLabel == nil {
-            let panel = UIView()
-            panel.translatesAutoresizingMaskIntoConstraints = false
-            panel.backgroundColor = UIColor.black.withAlphaComponent(0.72)
-            panel.layer.cornerRadius = 14
-            panel.isUserInteractionEnabled = false
-
-            let numberLabel = UILabel()
-            numberLabel.font = .systemFont(ofSize: 52, weight: .bold)
-            numberLabel.textColor = .white
-            numberLabel.textAlignment = .center
-            numberLabel.accessibilityLabel = "Đếm ngược chụp ảnh"
-
-            let captionLabel = UILabel()
-            captionLabel.text = "Tự chụp"
-            captionLabel.font = .systemFont(ofSize: 14, weight: .medium)
-            captionLabel.textColor = .white
-            captionLabel.textAlignment = .center
-
-            let stack = UIStackView(arrangedSubviews: [numberLabel, captionLabel])
-            stack.axis = .vertical
-            stack.alignment = .fill
-            stack.spacing = -4
-            stack.translatesAutoresizingMaskIntoConstraints = false
-
-            panel.addSubview(stack)
-            rootView.addSubview(panel)
-            NSLayoutConstraint.activate([
-                panel.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
-                panel.centerYAnchor.constraint(equalTo: rootView.centerYAnchor),
-                panel.widthAnchor.constraint(equalToConstant: 124),
-                panel.heightAnchor.constraint(equalToConstant: 104),
-                stack.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
-                stack.centerYAnchor.constraint(equalTo: panel.centerYAnchor)
-            ])
-            objc_setAssociatedObject(rootView, &autoCaptureCountdownKey, numberLabel, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            countdownLabel = numberLabel
-        }
-
-        guard let countdownLabel = countdownLabel else { return }
-        countdownLabel.text = "\(secondsRemaining)"
-        countdownLabel.accessibilityValue = "\(secondsRemaining)"
-
-        guard secondsRemaining > 0 else {
-            removeCaptureCountdown(from: rootView)
-            guard let shutterButton = findShutterButton(in: rootView) else {
-                HNCompactWorkflow.shared.autoSavePhotoPending = false
-                showStampAlert(
-                    title: "Không tìm thấy nút chụp",
-                    message: "Không thể tự chụp; Zalo chưa được mở.",
-                    from: viewController
-                )
-                return
-            }
-            shutterButton.sendActions(for: .touchUpInside)
-            return
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            showCaptureCountdown(in: viewController, secondsRemaining: secondsRemaining - 1)
-        }
-    }
-
-    private static func removeCaptureCountdown(from rootView: UIView) {
-        let countdownLabel = objc_getAssociatedObject(rootView, &autoCaptureCountdownKey) as? UILabel
-        countdownLabel?.superview?.superview?.removeFromSuperview()
-        objc_setAssociatedObject(rootView, &autoCaptureCountdownKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private static func findShutterButton(in rootView: UIView) -> UIButton? {

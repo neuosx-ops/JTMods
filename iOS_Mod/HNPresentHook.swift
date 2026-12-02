@@ -60,7 +60,7 @@ private extension UIViewController {
                 HNCameraHook.installStampButton(in: viewControllerToPresent)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     HNCameraHook.installStampButton(in: viewControllerToPresent)
-                    HNCameraHook.capturePendingPhotoAfterCountdown(in: viewControllerToPresent)
+                    HNCameraHook.capturePendingPhotoImmediately(in: viewControllerToPresent)
                 }
             }
         } else {
