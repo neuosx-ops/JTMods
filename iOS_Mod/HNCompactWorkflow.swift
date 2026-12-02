@@ -56,6 +56,9 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
     /// Flag indicating whether auto OCR should be triggered after SMS flow
     @objc public var autoOcrPending: Bool = false
 
+    /// One-shot camera capture request used only by the ZSMS flow
+    @objc public var autoCapturePhotoPending: Bool = false
+
     /// Cached bar code list for multi/single order OCR
     @objc public var currentBarCodeListStr: String = ""
 
@@ -128,6 +131,7 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
         currentOrderDate = ""
         currentBarCodeListStr = ""
         autoOcrPending = false
+        autoCapturePhotoPending = false
     }
 
     // MARK: - Order Cache from List & Decryption APIs
@@ -739,8 +743,14 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                                 self.triggerOCRPhotoFlow(from: viewController)
                             }
+                        } else if !success {
+                            self.autoOcrPending = false
+                            self.autoCapturePhotoPending = false
                         }
                     }
+                } else {
+                    self.autoOcrPending = false
+                    self.autoCapturePhotoPending = false
                 }
             }
         }
@@ -898,6 +908,7 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
                 } else {
                     // Huy / loi gui => khong tu bam Ky nhan
                     self.autoOcrPending = false
+                    self.autoCapturePhotoPending = false
                 }
             }
         }
@@ -908,6 +919,11 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
     /// Launches OCR Photo screen with barcode list and post-save navigation
     @objc public func triggerOCRPhotoFlow(from viewController: UIViewController) {
         self.autoOcrPending = false
+        if autoCapturePhotoPending {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
+                self?.autoCapturePhotoPending = false
+            }
+        }
 
         NotificationCenter.default.removeObserver(self, name: NSNotification.Name("HNOCRSavedSuccessNotification"), object: nil)
         NotificationCenter.default.addObserver(

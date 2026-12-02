@@ -37,15 +37,18 @@ private extension UIApplication {
                 let cleanPhone = phone.replacingOccurrences(of: " ", with: "")
                 if let encodedBody = message.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                    let newSMSURL = URL(string: "sms:\(cleanPhone)&body=\(encodedBody)") {
-                    workflow.autoOcrPending = true
+                    let shouldTriggerOCR = workflow.autoOcrPending
                     hn_open(newSMSURL, options: options) { success in
                         completion?(success)
-                        if success && workflow.autoOcrPending {
+                        if success && shouldTriggerOCR && completion == nil {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                                 if let topVC = UIApplication.shared.windows.first(where: { $0.isKeyWindow })?.rootViewController {
                                     workflow.triggerOCRPhotoFlow(from: topVC)
                                 }
                             }
+                        } else if !success && shouldTriggerOCR {
+                            workflow.autoOcrPending = false
+                            workflow.autoCapturePhotoPending = false
                         }
                     }
                     return

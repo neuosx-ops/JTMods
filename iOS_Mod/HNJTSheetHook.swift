@@ -2037,6 +2037,7 @@ extension HNJTSheetHook {
 
         let sendSMS = {
             workflow.autoOcrPending = true
+            workflow.autoCapturePhotoPending = true
             workflow.sendSTKQuick(
                 phoneNumber: targetPhone,
                 codAmountText: workflow.currentCodAmount,

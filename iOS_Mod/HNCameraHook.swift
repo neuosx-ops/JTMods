@@ -4,12 +4,144 @@ import AVFoundation
 @objc public class HNCameraHook: NSObject {
     static var proxyKey: UInt8 = 0
     private static var stampButtonKey: UInt8 = 0
+    private static var autoCaptureCountdownKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
     @objc public static func setup() {
         HNLog.write("HNCameraHook: Setting up...")
         swizzleAVCapturePhotoOutput()
+    }
+
+    static func capturePendingPhotoAfterCountdown(in viewController: UIViewController) {
+        guard Thread.isMainThread,
+              String(describing: type(of: viewController)).contains("SignCapture"),
+              HNCompactWorkflow.shared.autoCapturePhotoPending else { return }
+        HNCompactWorkflow.shared.autoCapturePhotoPending = false
+        waitForShutter(in: viewController, attemptsRemaining: 10)
+    }
+
+    private static func waitForShutter(in viewController: UIViewController, attemptsRemaining: Int) {
+        guard let rootView = viewController.viewIfLoaded,
+              rootView.window != nil,
+              UIApplication.shared.topViewController() === viewController else { return }
+
+        guard findShutterButton(in: rootView) != nil else {
+            guard attemptsRemaining > 0 else {
+                showStampAlert(
+                    title: "Không tìm thấy nút chụp",
+                    message: "Bạn có thể chụp ảnh thủ công.",
+                    from: viewController
+                )
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                waitForShutter(in: viewController, attemptsRemaining: attemptsRemaining - 1)
+            }
+            return
+        }
+
+        showCaptureCountdown(in: viewController, secondsRemaining: 3)
+    }
+
+    private static func showCaptureCountdown(in viewController: UIViewController, secondsRemaining: Int) {
+        guard let rootView = viewController.viewIfLoaded else { return }
+        guard rootView.window != nil,
+              UIApplication.shared.topViewController() === viewController else {
+            removeCaptureCountdown(from: rootView)
+            return
+        }
+
+        var countdownLabel = objc_getAssociatedObject(rootView, &autoCaptureCountdownKey) as? UILabel
+        if countdownLabel == nil {
+            let panel = UIView()
+            panel.translatesAutoresizingMaskIntoConstraints = false
+            panel.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+            panel.layer.cornerRadius = 14
+            panel.isUserInteractionEnabled = false
+
+            let numberLabel = UILabel()
+            numberLabel.font = .systemFont(ofSize: 52, weight: .bold)
+            numberLabel.textColor = .white
+            numberLabel.textAlignment = .center
+            numberLabel.accessibilityLabel = "Đếm ngược chụp ảnh"
+
+            let captionLabel = UILabel()
+            captionLabel.text = "Tự chụp"
+            captionLabel.font = .systemFont(ofSize: 14, weight: .medium)
+            captionLabel.textColor = .white
+            captionLabel.textAlignment = .center
+
+            let stack = UIStackView(arrangedSubviews: [numberLabel, captionLabel])
+            stack.axis = .vertical
+            stack.alignment = .fill
+            stack.spacing = -4
+            stack.translatesAutoresizingMaskIntoConstraints = false
+
+            panel.addSubview(stack)
+            rootView.addSubview(panel)
+            NSLayoutConstraint.activate([
+                panel.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
+                panel.centerYAnchor.constraint(equalTo: rootView.centerYAnchor),
+                panel.widthAnchor.constraint(equalToConstant: 124),
+                panel.heightAnchor.constraint(equalToConstant: 104),
+                stack.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
+                stack.centerYAnchor.constraint(equalTo: panel.centerYAnchor)
+            ])
+            objc_setAssociatedObject(rootView, &autoCaptureCountdownKey, numberLabel, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            countdownLabel = numberLabel
+        }
+
+        guard let countdownLabel = countdownLabel else { return }
+        countdownLabel.text = "\(secondsRemaining)"
+        countdownLabel.accessibilityValue = "\(secondsRemaining)"
+
+        guard secondsRemaining > 0 else {
+            removeCaptureCountdown(from: rootView)
+            guard let shutterButton = findShutterButton(in: rootView) else {
+                showStampAlert(
+                    title: "Không tìm thấy nút chụp",
+                    message: "Bạn có thể chụp ảnh thủ công.",
+                    from: viewController
+                )
+                return
+            }
+            shutterButton.sendActions(for: .touchUpInside)
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            showCaptureCountdown(in: viewController, secondsRemaining: secondsRemaining - 1)
+        }
+    }
+
+    private static func removeCaptureCountdown(from rootView: UIView) {
+        let countdownLabel = objc_getAssociatedObject(rootView, &autoCaptureCountdownKey) as? UILabel
+        countdownLabel?.superview?.superview?.removeFromSuperview()
+        objc_setAssociatedObject(rootView, &autoCaptureCountdownKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private static func findShutterButton(in rootView: UIView) -> UIButton? {
+        func search(_ view: UIView) -> UIButton? {
+            if let button = view as? UIButton,
+               !button.isHidden,
+               button.alpha > 0.01,
+               button.isEnabled,
+               button.bounds.width > 0,
+               button.bounds.height > 0 {
+                for target in button.allTargets {
+                    let actions = button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? []
+                    if actions.contains("handleShutterTap") {
+                        return button
+                    }
+                }
+            }
+            for subview in view.subviews {
+                if let button = search(subview) { return button }
+            }
+            return nil
+        }
+        return search(rootView)
     }
 
     static func installStampButton(in viewController: UIViewController) {
