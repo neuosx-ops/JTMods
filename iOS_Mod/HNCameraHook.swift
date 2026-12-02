@@ -24,13 +24,17 @@ import AVFoundation
     private static func waitForShutter(in viewController: UIViewController, attemptsRemaining: Int) {
         guard let rootView = viewController.viewIfLoaded,
               rootView.window != nil,
-              UIApplication.shared.topViewController() === viewController else { return }
+              UIApplication.shared.topViewController() === viewController else {
+            HNCompactWorkflow.shared.autoSavePhotoPending = false
+            return
+        }
 
         guard findShutterButton(in: rootView) != nil else {
             guard attemptsRemaining > 0 else {
+                HNCompactWorkflow.shared.autoSavePhotoPending = false
                 showStampAlert(
                     title: "Không tìm thấy nút chụp",
-                    message: "Bạn có thể chụp ảnh thủ công.",
+                    message: "Không thể tự chụp; Zalo chưa được mở.",
                     from: viewController
                 )
                 return
@@ -44,11 +48,78 @@ import AVFoundation
         showCaptureCountdown(in: viewController, secondsRemaining: 3)
     }
 
+    static func autoSaveCapturedPhotoIfRequested() {
+        guard HNCompactWorkflow.shared.autoSavePhotoPending else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            attemptAutoSavePhoto(retriesRemaining: 40)
+        }
+    }
+
+    static func automaticPhotoCaptureFailed() {
+        let workflow = HNCompactWorkflow.shared
+        guard workflow.autoSavePhotoPending else { return }
+        workflow.autoCapturePhotoPending = false
+        workflow.autoSavePhotoPending = false
+        workflow.autoPhotoSaveActionTriggered = false
+        guard let presenter = UIApplication.shared.topViewController() else { return }
+        showStampAlert(
+            title: "Không chụp được ảnh",
+            message: "Bạn có thể chụp ảnh thủ công. Chưa chuyển sang Zalo.",
+            from: presenter
+        )
+    }
+
+    private static func attemptAutoSavePhoto(retriesRemaining: Int) {
+        let workflow = HNCompactWorkflow.shared
+        guard workflow.autoSavePhotoPending else { return }
+
+        if let topViewController = UIApplication.shared.topViewController(),
+           let rootView = topViewController.viewIfLoaded,
+           rootView.window != nil,
+           let saveButton = findSaveButton(in: rootView),
+           saveButton.isEnabled {
+            workflow.autoSavePhotoPending = false
+            workflow.autoPhotoSaveActionTriggered = true
+            saveButton.sendActions(for: .touchUpInside)
+            return
+        }
+
+        guard retriesRemaining > 0 else {
+            workflow.autoSavePhotoPending = false
+            workflow.autoCapturePhotoPending = false
+            if let topViewController = UIApplication.shared.topViewController(),
+               isSignCaptureFlow(topViewController) {
+                showStampAlert(
+                    title: "Không thể tự lưu ảnh",
+                    message: "Không tìm thấy nút Lưu. Hãy lưu ảnh thủ công; Zalo chưa được mở.",
+                    from: topViewController
+                )
+            }
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            attemptAutoSavePhoto(retriesRemaining: retriesRemaining - 1)
+        }
+    }
+
+    private static func isSignCaptureFlow(_ viewController: UIViewController) -> Bool {
+        var current: UIViewController? = viewController
+        while let controller = current {
+            if String(describing: type(of: controller)).contains("SignCapture") {
+                return true
+            }
+            current = controller.presentingViewController ?? controller.parent
+        }
+        return false
+    }
+
     private static func showCaptureCountdown(in viewController: UIViewController, secondsRemaining: Int) {
         guard let rootView = viewController.viewIfLoaded else { return }
         guard rootView.window != nil,
               UIApplication.shared.topViewController() === viewController else {
             removeCaptureCountdown(from: rootView)
+            HNCompactWorkflow.shared.autoSavePhotoPending = false
             return
         }
 
@@ -99,9 +170,10 @@ import AVFoundation
         guard secondsRemaining > 0 else {
             removeCaptureCountdown(from: rootView)
             guard let shutterButton = findShutterButton(in: rootView) else {
+                HNCompactWorkflow.shared.autoSavePhotoPending = false
                 showStampAlert(
                     title: "Không tìm thấy nút chụp",
-                    message: "Bạn có thể chụp ảnh thủ công.",
+                    message: "Không thể tự chụp; Zalo chưa được mở.",
                     from: viewController
                 )
                 return
@@ -428,11 +500,13 @@ class HNCaptureDelegateProxy: NSObject, AVCapturePhotoCaptureDelegate {
         guard let delegate = originalDelegate else { return }
 
         guard let data = photo.perform(NSSelectorFromString("fileDataRepresentation"))?.takeUnretainedValue() as? Data, let image = UIImage(data: data) else {
+            HNCameraHook.automaticPhotoCaptureFailed()
             delegate.photoOutput?(output, didFinishProcessingPhoto: photo, error: error)
             return
         }
 
         let normalizedImage = image.hn_normalized()
+        HNCameraHook.autoSaveCapturedPhotoIfRequested()
         let topVC = UIApplication.shared.topViewController()
         let dashedRects = findDashedBoxes(in: topVC?.view)
 

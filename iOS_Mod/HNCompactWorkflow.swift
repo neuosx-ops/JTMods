@@ -56,8 +56,10 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
     /// Flag indicating whether auto OCR should be triggered after SMS flow
     @objc public var autoOcrPending: Bool = false
 
-    /// One-shot camera capture request used only by the ZSMS flow
+    /// One-shot capture request for the Zalo photo-save handoff
     @objc public var autoCapturePhotoPending: Bool = false
+    @objc public var autoSavePhotoPending: Bool = false
+    @objc public var autoPhotoSaveActionTriggered: Bool = false
 
     /// Cached bar code list for multi/single order OCR
     @objc public var currentBarCodeListStr: String = ""
@@ -132,6 +134,8 @@ public class HNCompactWorkflow: NSObject, MFMessageComposeViewControllerDelegate
         currentBarCodeListStr = ""
         autoOcrPending = false
         autoCapturePhotoPending = false
+        autoSavePhotoPending = false
+        autoPhotoSaveActionTriggered = false
     }
 
     // MARK: - Order Cache from List & Decryption APIs
