@@ -2253,25 +2253,26 @@ extension HNJTSheetHook {
         NotificationCenter.default.removeObserver(workflow, name: NSNotification.Name("HNOCRSavedSuccessNotification"), object: nil)
 
         let host = UIApplication.shared.topViewController() ?? vc
-        workflow.autoCapturePhotoPending = true
+        workflow.autoCapturePhotoPending = false
         workflow.autoSavePhotoPending = true
         workflow.autoPhotoSaveActionTriggered = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) {
-            workflow.autoCapturePhotoPending = false
-            workflow.autoSavePhotoPending = false
-        }
+        workflow.photoSaveActionTriggered = false
         HNJTSheetHook.tapSignButtonAndWatch(from: host, completion: { found in
             guard found else {
                 workflow.autoCapturePhotoPending = false
                 workflow.autoSavePhotoPending = false
+                workflow.photoSaveActionTriggered = false
                 HNJTSheetHook.showZaloSendError("Không mở được camera ký nhận. Chưa chuyển sang Zalo.")
                 return
             }
         }, onSaved: { detail in
-            guard workflow.autoPhotoSaveActionTriggered else {
+            workflow.autoCapturePhotoPending = false
+            workflow.autoSavePhotoPending = false
+            guard workflow.photoSaveActionTriggered else {
                 HNJTSheetHook.showZaloSendError("Ảnh chưa được lưu. Chưa chuyển sang Zalo.")
                 return
             }
+            workflow.photoSaveActionTriggered = false
             weak var weakDetail: UIViewController? = detail
             deliverQRAndOpenZalo(true) {
                 guard let d = weakDetail else { return }

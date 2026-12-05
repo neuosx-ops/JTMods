@@ -7,6 +7,8 @@ import AVFoundation
     private static var requiredPhotoCountKey: UInt8 = 0
     private static var capturedPhotoCountKey: UInt8 = 0
     private static var saveBlockerKey: UInt8 = 0
+    private static var saveTargetTrackingKey: UInt8 = 0
+    private static var autoSaveAttemptScheduledKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
@@ -51,9 +53,19 @@ import AVFoundation
     }
 
     static func autoSaveCapturedPhotoIfRequested() {
-        guard HNCompactWorkflow.shared.autoSavePhotoPending else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            attemptAutoSavePhoto(retriesRemaining: 120, readySince: nil)
+        let workflow = HNCompactWorkflow.shared
+        guard workflow.autoSavePhotoPending else { return }
+        DispatchQueue.main.async {
+            guard workflow.autoSavePhotoPending,
+                  let topViewController = UIApplication.shared.topViewController(),
+                  isSignCaptureFlow(topViewController),
+                  let rootView = topViewController.viewIfLoaded,
+                  capturedPhotoCount(in: rootView) >= requiredPhotoCount(in: rootView),
+                  objc_getAssociatedObject(rootView, &autoSaveAttemptScheduledKey) == nil else { return }
+            objc_setAssociatedObject(rootView, &autoSaveAttemptScheduledKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                attemptAutoSavePhoto(retriesRemaining: 120, readySince: nil)
+            }
         }
     }
 
@@ -61,12 +73,12 @@ import AVFoundation
         let workflow = HNCompactWorkflow.shared
         guard workflow.autoSavePhotoPending else { return }
         workflow.autoCapturePhotoPending = false
-        workflow.autoSavePhotoPending = false
         workflow.autoPhotoSaveActionTriggered = false
+        workflow.photoSaveActionTriggered = false
         guard let presenter = UIApplication.shared.topViewController() else { return }
         showStampAlert(
-            title: "Không chụp được ảnh",
-            message: "Bạn có thể chụp ảnh thủ công. Chưa chuyển sang Zalo.",
+            title: "Chưa nhận được ảnh",
+            message: "Hãy chụp lại ảnh. Khi đủ ảnh, ứng dụng sẽ tự lưu rồi chuyển sang Zalo.",
             from: presenter
         )
     }
@@ -83,21 +95,26 @@ import AVFoundation
            !photoUploadInProgress(in: rootView) {
             let requiredCount = requiredPhotoCount(in: rootView)
             let capturedCount = capturedPhotoCount(in: rootView)
-            guard requiredCount <= 1 || capturedCount >= requiredCount else {
-                workflow.autoSavePhotoPending = false
-                workflow.autoCapturePhotoPending = false
-                workflow.autoPhotoSaveActionTriggered = false
-                showStampAlert(
-                    title: "Cần chụp thêm ảnh",
-                    message: "Nhóm có \(requiredCount) đơn; đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp đủ ảnh trước khi tiếp tục.",
-                    from: topViewController
-                )
+            guard capturedCount >= requiredCount else {
+                guard retriesRemaining > 0 else {
+                    workflow.autoSavePhotoPending = false
+                    showStampAlert(
+                        title: "Chưa đủ ảnh",
+                        message: "Đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp lại để ứng dụng tự lưu.",
+                        from: topViewController
+                    )
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    attemptAutoSavePhoto(retriesRemaining: retriesRemaining - 1, readySince: nil)
+                }
                 return
             }
             let readyTime = readySince ?? Date()
             if Date().timeIntervalSince(readyTime) >= 0.8 {
                 workflow.autoSavePhotoPending = false
                 workflow.autoPhotoSaveActionTriggered = true
+                workflow.photoSaveActionTriggered = true
                 saveButton.sendActions(for: .touchUpInside)
                 return
             }
@@ -269,9 +286,9 @@ import AVFoundation
     }
 
     private static func updateSaveBlocker(in rootView: UIView) {
+        trackSaveButton(in: rootView)
         let blocker = objc_getAssociatedObject(rootView, &saveBlockerKey) as? UIButton
-        guard requiredPhotoCount(in: rootView) > 1,
-              requiredPhotoCount(in: rootView) > capturedPhotoCount(in: rootView) else {
+        guard requiredPhotoCount(in: rootView) > capturedPhotoCount(in: rootView) else {
             blocker?.removeFromSuperview()
             objc_setAssociatedObject(rootView, &saveBlockerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return
@@ -293,6 +310,17 @@ import AVFoundation
         objc_setAssociatedObject(newBlocker, &saveBlockerKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         objc_setAssociatedObject(rootView, &saveBlockerKey, newBlocker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         rootView.addSubview(newBlocker)
+    }
+
+    private static func trackSaveButton(in rootView: UIView) {
+        guard let saveButton = findSaveButton(in: rootView),
+              objc_getAssociatedObject(saveButton, &saveTargetTrackingKey) == nil else { return }
+        saveButton.addTarget(self, action: #selector(handlePhotoSaveButton(_:)), for: .touchUpInside)
+        objc_setAssociatedObject(saveButton, &saveTargetTrackingKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    @objc private static func handlePhotoSaveButton(_ sender: UIControl) {
+        HNCompactWorkflow.shared.photoSaveActionTriggered = true
     }
 
     @objc private static func handleBlockedSaveButton(_ sender: UIButton) {
