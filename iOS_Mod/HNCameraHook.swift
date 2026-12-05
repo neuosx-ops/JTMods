@@ -4,6 +4,9 @@ import AVFoundation
 @objc public class HNCameraHook: NSObject {
     static var proxyKey: UInt8 = 0
     private static var stampButtonKey: UInt8 = 0
+    private static var requiredPhotoCountKey: UInt8 = 0
+    private static var capturedPhotoCountKey: UInt8 = 0
+    private static var saveBlockerKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
@@ -78,6 +81,19 @@ import AVFoundation
            let saveButton = findSaveButton(in: rootView),
            saveButton.isEnabled,
            !photoUploadInProgress(in: rootView) {
+            let requiredCount = requiredPhotoCount(in: rootView)
+            let capturedCount = capturedPhotoCount(in: rootView)
+            guard requiredCount <= 1 || capturedCount >= requiredCount else {
+                workflow.autoSavePhotoPending = false
+                workflow.autoCapturePhotoPending = false
+                workflow.autoPhotoSaveActionTriggered = false
+                showStampAlert(
+                    title: "Cần chụp thêm ảnh",
+                    message: "Nhóm có \(requiredCount) đơn; đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp đủ ảnh trước khi tiếp tục.",
+                    from: topViewController
+                )
+                return
+            }
             let readyTime = readySince ?? Date()
             if Date().timeIntervalSince(readyTime) >= 0.8 {
                 workflow.autoSavePhotoPending = false
@@ -182,12 +198,24 @@ import AVFoundation
         let rootView = viewController.view!
         guard objc_getAssociatedObject(rootView, &stampButtonKey) == nil else { return }
 
+        let waybillNo = HNCompactWorkflow.shared.currentWaybillNo
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let requiredCount = HNCompactWorkflow.shared.recentBatchGroupOrders(containing: waybillNo)?.count ?? 1
+        objc_setAssociatedObject(
+            rootView,
+            &requiredPhotoCountKey,
+            NSNumber(value: max(1, requiredCount)),
+            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        )
+        objc_setAssociatedObject(rootView, &capturedPhotoCountKey, NSNumber(value: 0), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+
         let button = UIButton(type: .system)
-        button.setTitle("Ghi ảnh", for: .normal)
+        button.setTitle("📷", for: .normal)
         button.setTitleColor(.white, for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        button.titleLabel?.font = .systemFont(ofSize: 24)
+        button.accessibilityLabel = "Ghi ảnh"
         button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.94)
-        button.layer.cornerRadius = 9
+        button.layer.cornerRadius = 22
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.25
         button.layer.shadowRadius = 4
@@ -196,23 +224,87 @@ import AVFoundation
         rootView.addSubview(button)
         objc_setAssociatedObject(rootView, &stampButtonKey, button, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 
-        if let saveButton = findSaveButton(in: rootView) {
-            let saveFrame = saveButton.convert(saveButton.bounds, to: rootView)
-            let width: CGFloat = 88
-            let x = saveFrame.minX - width - 8
-            if x >= 8 {
-                button.frame = CGRect(x: x, y: saveFrame.midY - 22, width: width, height: 44)
-                return
-            }
-        }
-
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.trailingAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            button.bottomAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.bottomAnchor, constant: -220),
-            button.widthAnchor.constraint(equalToConstant: 88),
+            button.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor, constant: 56),
+            button.widthAnchor.constraint(equalToConstant: 44),
             button.heightAnchor.constraint(equalToConstant: 44)
         ])
+        rootView.layoutIfNeeded()
+        updateSaveBlocker(in: rootView)
+    }
+
+    static func noteSuccessfulPhotoCapture(in viewController: UIViewController) {
+        guard isSignCaptureFlow(viewController),
+              let rootView = viewController.viewIfLoaded,
+              let requiredValue = objc_getAssociatedObject(rootView, &requiredPhotoCountKey) as? NSNumber else {
+            return
+        }
+
+        let updateCount = {
+            let requiredCount = max(1, requiredValue.intValue)
+            let currentCount = capturedPhotoCount(in: rootView)
+            objc_setAssociatedObject(
+                rootView,
+                &capturedPhotoCountKey,
+                NSNumber(value: min(requiredCount, currentCount + 1)),
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            )
+            updateSaveBlocker(in: rootView)
+        }
+        if Thread.isMainThread {
+            updateCount()
+        } else {
+            DispatchQueue.main.async(execute: updateCount)
+        }
+    }
+
+    private static func requiredPhotoCount(in rootView: UIView) -> Int {
+        max(1, (objc_getAssociatedObject(rootView, &requiredPhotoCountKey) as? NSNumber)?.intValue ?? 1)
+    }
+
+    private static func capturedPhotoCount(in rootView: UIView) -> Int {
+        max(0, (objc_getAssociatedObject(rootView, &capturedPhotoCountKey) as? NSNumber)?.intValue ?? 0)
+    }
+
+    private static func updateSaveBlocker(in rootView: UIView) {
+        let blocker = objc_getAssociatedObject(rootView, &saveBlockerKey) as? UIButton
+        guard requiredPhotoCount(in: rootView) > 1,
+              requiredPhotoCount(in: rootView) > capturedPhotoCount(in: rootView) else {
+            blocker?.removeFromSuperview()
+            objc_setAssociatedObject(rootView, &saveBlockerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return
+        }
+        guard let saveButton = findSaveButton(in: rootView) else { return }
+
+        let frame = saveButton.convert(saveButton.bounds, to: rootView)
+        if let blocker = blocker {
+            blocker.frame = frame
+            rootView.bringSubviewToFront(blocker)
+            return
+        }
+
+        let newBlocker = UIButton(type: .custom)
+        newBlocker.frame = frame
+        newBlocker.backgroundColor = .clear
+        newBlocker.accessibilityLabel = "Chụp đủ ảnh trước khi lưu"
+        newBlocker.addTarget(self, action: #selector(handleBlockedSaveButton(_:)), for: .touchUpInside)
+        objc_setAssociatedObject(newBlocker, &saveBlockerKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(rootView, &saveBlockerKey, newBlocker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        rootView.addSubview(newBlocker)
+    }
+
+    @objc private static func handleBlockedSaveButton(_ sender: UIButton) {
+        guard let rootView = sender.superview,
+              let presenter = UIApplication.shared.topViewController() else { return }
+        let requiredCount = requiredPhotoCount(in: rootView)
+        let capturedCount = capturedPhotoCount(in: rootView)
+        showStampAlert(
+            title: "Cần chụp thêm ảnh",
+            message: "Nhóm có \(requiredCount) đơn; đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp đủ ảnh trước khi tiếp tục.",
+            from: presenter
+        )
     }
 
     private static func findSaveButton(in rootView: UIView) -> UIControl? {
@@ -220,6 +312,7 @@ import AVFoundation
 
         func collect(_ current: UIView) {
             if let control = current as? UIControl,
+               (objc_getAssociatedObject(control, &saveBlockerKey) as? NSNumber)?.boolValue != true,
                !control.isHidden, control.alpha > 0.01,
                control.isUserInteractionEnabled,
                control.bounds.width >= 28, control.bounds.height >= 28 {
@@ -482,6 +575,9 @@ class HNCaptureDelegateProxy: NSObject, AVCapturePhotoCaptureDelegate {
         }
 
         let normalizedImage = image.hn_normalized()
+        if let topVC = UIApplication.shared.topViewController() {
+            HNCameraHook.noteSuccessfulPhotoCapture(in: topVC)
+        }
         HNCameraHook.autoSaveCapturedPhotoIfRequested()
         let topVC = UIApplication.shared.topViewController()
         let dashedRects = findDashedBoxes(in: topVC?.view)
