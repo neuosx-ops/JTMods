@@ -2253,7 +2253,7 @@ extension HNJTSheetHook {
         NotificationCenter.default.removeObserver(workflow, name: NSNotification.Name("HNOCRSavedSuccessNotification"), object: nil)
 
         let host = UIApplication.shared.topViewController() ?? vc
-        workflow.autoCapturePhotoPending = false
+        workflow.autoCapturePhotoPending = true
         workflow.autoSavePhotoPending = true
         workflow.autoPhotoSaveActionTriggered = false
         workflow.photoSaveActionTriggered = false

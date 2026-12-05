@@ -74,6 +74,12 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
         return false
     }
 
+    private static func isScanSignPhotoUpload(_ request: URLRequest) -> Bool {
+        request.httpMethod?.uppercased() == "PUT"
+            && request.url?.host?.lowercased().hasSuffix(".aliyuncs.com") == true
+            && request.url?.path.contains("/scan_sign/") == true
+    }
+
     private static func swizzleURLSessionConfiguration() {
         guard !isSwizzled else { return }
         isSwizzled = true
@@ -90,6 +96,10 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
 
     override public class func canInit(with request: URLRequest) -> Bool {
         guard let url = request.url?.absoluteString else { return false }
+
+        if isScanSignPhotoUpload(request) {
+            return URLProtocol.property(forKey: "HNURLProtocolHandled", in: request) == nil
+        }
 
         // 1. Intercept SMS Template
         if url.contains("/bcbasicdata/shortMsgTemplate/getTemplate") {
@@ -258,13 +268,28 @@ public class HNURLProtocol: URLProtocol, URLSessionDataDelegate {
             guard let self = self else { return }
 
             if let error = error {
+                if Self.isScanSignPhotoUpload(self.request) {
+                    HNCameraHook.photoUploadDidFail(statusCode: nil)
+                }
                 self.client?.urlProtocol(self, didFailWithError: error)
                 return
             }
 
             guard let response = response, let data = data else {
+                if Self.isScanSignPhotoUpload(self.request) {
+                    HNCameraHook.photoUploadDidFail(statusCode: (response as? HTTPURLResponse)?.statusCode)
+                }
                 self.client?.urlProtocol(self, didFailWithError: NSError(domain: "HNURLProtocol", code: -1, userInfo: nil))
                 return
+            }
+
+            if Self.isScanSignPhotoUpload(self.request) {
+                let statusCode = (response as? HTTPURLResponse)?.statusCode
+                if let statusCode = statusCode, (200..<300).contains(statusCode) {
+                    HNCameraHook.photoUploadDidComplete()
+                } else {
+                    HNCameraHook.photoUploadDidFail(statusCode: statusCode)
+                }
             }
 
             var modifiedData = data

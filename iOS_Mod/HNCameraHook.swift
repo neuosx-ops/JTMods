@@ -6,9 +6,12 @@ import AVFoundation
     private static var stampButtonKey: UInt8 = 0
     private static var requiredPhotoCountKey: UInt8 = 0
     private static var capturedPhotoCountKey: UInt8 = 0
+    private static var uploadedPhotoCountKey: UInt8 = 0
     private static var saveBlockerKey: UInt8 = 0
     private static var saveTargetTrackingKey: UInt8 = 0
     private static var autoSaveAttemptScheduledKey: UInt8 = 0
+    private static var autoShutterTapPendingKey: UInt8 = 0
+    private static var autoCaptureSequenceStartedKey: UInt8 = 0
     public static var mockedImageData: Data? = nil
     private static var didSwizzlePhoto = false
 
@@ -21,24 +24,44 @@ import AVFoundation
         guard Thread.isMainThread,
               String(describing: type(of: viewController)).contains("SignCapture"),
               HNCompactWorkflow.shared.autoCapturePhotoPending else { return }
-        HNCompactWorkflow.shared.autoCapturePhotoPending = false
+        guard let rootView = viewController.viewIfLoaded,
+              objc_getAssociatedObject(rootView, &autoCaptureSequenceStartedKey) == nil else { return }
+        objc_setAssociatedObject(rootView, &autoCaptureSequenceStartedKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        captureNextPhoto(in: viewController)
+    }
+
+    private static func captureNextPhoto(in viewController: UIViewController) {
+        guard Thread.isMainThread,
+              HNCompactWorkflow.shared.autoCapturePhotoPending,
+              let rootView = viewController.viewIfLoaded,
+              capturedPhotoCount(in: rootView) < requiredPhotoCount(in: rootView),
+              objc_getAssociatedObject(rootView, &autoShutterTapPendingKey) == nil else { return }
+        objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         waitForShutter(in: viewController, attemptsRemaining: 10)
     }
 
     private static func waitForShutter(in viewController: UIViewController, attemptsRemaining: Int) {
+        let workflow = HNCompactWorkflow.shared
         guard let rootView = viewController.viewIfLoaded,
               rootView.window != nil,
-              UIApplication.shared.topViewController() === viewController else {
-            HNCompactWorkflow.shared.autoSavePhotoPending = false
+              UIApplication.shared.topViewController() === viewController,
+              workflow.autoCapturePhotoPending else {
+            if let rootView = viewController.viewIfLoaded {
+                objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
+            workflow.autoCapturePhotoPending = false
+            workflow.autoSavePhotoPending = false
             return
         }
 
         guard let shutterButton = findShutterButton(in: rootView) else {
             guard attemptsRemaining > 0 else {
-                HNCompactWorkflow.shared.autoSavePhotoPending = false
+                objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+                workflow.autoCapturePhotoPending = false
+                workflow.autoSavePhotoPending = false
                 showStampAlert(
                     title: "Không tìm thấy nút chụp",
-                    message: "Không thể tự chụp; Zalo chưa được mở.",
+                    message: "Không thể tự chụp đủ ảnh; Zalo chưa được mở.",
                     from: viewController
                 )
                 return
@@ -50,6 +73,17 @@ import AVFoundation
         }
 
         shutterButton.sendActions(for: .touchUpInside)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            guard objc_getAssociatedObject(rootView, &autoShutterTapPendingKey) != nil else { return }
+            objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            workflow.autoCapturePhotoPending = false
+            workflow.autoSavePhotoPending = false
+            showStampAlert(
+                title: "Không nhận được ảnh",
+                message: "Camera không hoàn tất lần chụp này. Zalo chưa được mở.",
+                from: viewController
+            )
+        }
     }
 
     static func autoSaveCapturedPhotoIfRequested() {
@@ -61,6 +95,7 @@ import AVFoundation
                   isSignCaptureFlow(topViewController),
                   let rootView = topViewController.viewIfLoaded,
                   capturedPhotoCount(in: rootView) >= requiredPhotoCount(in: rootView),
+                  uploadedPhotoCount(in: rootView) >= requiredPhotoCount(in: rootView),
                   objc_getAssociatedObject(rootView, &autoSaveAttemptScheduledKey) == nil else { return }
             objc_setAssociatedObject(rootView, &autoSaveAttemptScheduledKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -73,8 +108,12 @@ import AVFoundation
         let workflow = HNCompactWorkflow.shared
         guard workflow.autoSavePhotoPending else { return }
         workflow.autoCapturePhotoPending = false
+        workflow.autoSavePhotoPending = false
         workflow.autoPhotoSaveActionTriggered = false
         workflow.photoSaveActionTriggered = false
+        if let rootView = UIApplication.shared.topViewController()?.viewIfLoaded {
+            objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
         guard let presenter = UIApplication.shared.topViewController() else { return }
         showStampAlert(
             title: "Chưa nhận được ảnh",
@@ -95,12 +134,13 @@ import AVFoundation
            !photoUploadInProgress(in: rootView) {
             let requiredCount = requiredPhotoCount(in: rootView)
             let capturedCount = capturedPhotoCount(in: rootView)
-            guard capturedCount >= requiredCount else {
+            let uploadedCount = uploadedPhotoCount(in: rootView)
+            guard capturedCount >= requiredCount, uploadedCount >= requiredCount else {
                 guard retriesRemaining > 0 else {
                     workflow.autoSavePhotoPending = false
                     showStampAlert(
-                        title: "Chưa đủ ảnh",
-                        message: "Đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp lại để ứng dụng tự lưu.",
+                        title: "Ảnh chưa tải lên đủ",
+                        message: "Đã chụp \(capturedCount)/\(requiredCount), tải lên \(uploadedCount)/\(requiredCount) ảnh.",
                         from: topViewController
                     )
                     return
@@ -225,6 +265,7 @@ import AVFoundation
             .OBJC_ASSOCIATION_RETAIN_NONATOMIC
         )
         objc_setAssociatedObject(rootView, &capturedPhotoCountKey, NSNumber(value: 0), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(rootView, &uploadedPhotoCountKey, NSNumber(value: 0), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 
         let button = UIButton(type: .system)
         button.setTitle("📷", for: .normal)
@@ -268,6 +309,10 @@ import AVFoundation
                 NSNumber(value: min(requiredCount, currentCount + 1)),
                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC
             )
+            objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            if currentCount + 1 >= requiredCount {
+                HNCompactWorkflow.shared.autoCapturePhotoPending = false
+            }
             updateSaveBlocker(in: rootView)
         }
         if Thread.isMainThread {
@@ -285,10 +330,65 @@ import AVFoundation
         max(0, (objc_getAssociatedObject(rootView, &capturedPhotoCountKey) as? NSNumber)?.intValue ?? 0)
     }
 
+    private static func uploadedPhotoCount(in rootView: UIView) -> Int {
+        max(0, (objc_getAssociatedObject(rootView, &uploadedPhotoCountKey) as? NSNumber)?.intValue ?? 0)
+    }
+
+    static func photoUploadDidComplete() {
+        DispatchQueue.main.async {
+            guard let viewController = UIApplication.shared.topViewController(),
+                  isSignCaptureFlow(viewController),
+                  let rootView = viewController.viewIfLoaded else { return }
+            let requiredCount = requiredPhotoCount(in: rootView)
+            let uploadedCount = uploadedPhotoCount(in: rootView)
+            let nextUploadedCount = min(requiredCount, uploadedCount + 1)
+            objc_setAssociatedObject(
+                rootView,
+                &uploadedPhotoCountKey,
+                NSNumber(value: nextUploadedCount),
+                .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            )
+            updateSaveBlocker(in: rootView)
+
+            let capturedCount = capturedPhotoCount(in: rootView)
+            if HNCompactWorkflow.shared.autoCapturePhotoPending,
+               capturedCount > uploadedCount {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    captureNextPhoto(in: viewController)
+                }
+            } else if capturedCount >= requiredCount, nextUploadedCount >= requiredCount {
+                HNCompactWorkflow.shared.autoCapturePhotoPending = false
+                autoSaveCapturedPhotoIfRequested()
+            }
+        }
+    }
+
+    static func photoUploadDidFail(statusCode: Int?) {
+        DispatchQueue.main.async {
+            let workflow = HNCompactWorkflow.shared
+            guard workflow.autoSavePhotoPending,
+                  let presenter = UIApplication.shared.topViewController(),
+                  isSignCaptureFlow(presenter) else { return }
+            workflow.autoCapturePhotoPending = false
+            workflow.autoSavePhotoPending = false
+            workflow.photoSaveActionTriggered = false
+            if let rootView = presenter.viewIfLoaded {
+                objc_setAssociatedObject(rootView, &autoShutterTapPendingKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
+            let status = statusCode.map { " (HTTP \($0))" } ?? ""
+            showStampAlert(
+                title: "Tải ảnh thất bại",
+                message: "Không tải ảnh lên được\(status). Zalo chưa được mở.",
+                from: presenter
+            )
+        }
+    }
+
     private static func updateSaveBlocker(in rootView: UIView) {
         trackSaveButton(in: rootView)
         let blocker = objc_getAssociatedObject(rootView, &saveBlockerKey) as? UIButton
-        guard requiredPhotoCount(in: rootView) > capturedPhotoCount(in: rootView) else {
+        guard requiredPhotoCount(in: rootView) > capturedPhotoCount(in: rootView)
+                || requiredPhotoCount(in: rootView) > uploadedPhotoCount(in: rootView) else {
             blocker?.removeFromSuperview()
             objc_setAssociatedObject(rootView, &saveBlockerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return
@@ -328,9 +428,10 @@ import AVFoundation
               let presenter = UIApplication.shared.topViewController() else { return }
         let requiredCount = requiredPhotoCount(in: rootView)
         let capturedCount = capturedPhotoCount(in: rootView)
+        let uploadedCount = uploadedPhotoCount(in: rootView)
         showStampAlert(
             title: "Cần chụp thêm ảnh",
-            message: "Nhóm có \(requiredCount) đơn; đã chụp \(capturedCount)/\(requiredCount) ảnh. Hãy chụp đủ ảnh trước khi tiếp tục.",
+            message: "Nhóm có \(requiredCount) đơn; đã chụp \(capturedCount)/\(requiredCount), tải lên \(uploadedCount)/\(requiredCount) ảnh.",
             from: presenter
         )
     }
